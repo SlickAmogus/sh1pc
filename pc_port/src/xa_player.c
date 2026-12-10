@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "xa_player.h"
 #include "xa_wav.h"
+#include "pc_audio_config.h"
 #include "sh_log.h"
 #include "main/fileinfo.h"   /* g_FileXaLoc[] — XA file disc-sector offsets */
 #include "pc_config.h"       /* g_PcConfig.cutsceneLineGapMs */
@@ -8,11 +9,14 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <stdint.h>
+#include <SDL_timer.h>
+#include <PsyX/PsyX_audio.h>
+#include <psyq/libspu.h>
+#if !defined(SH_NO_OPENAL)
 #include <AL/al.h>
 #include <AL/alc.h>
-#include <stdint.h>
-#include <stdbool.h>
-#include <SDL_timer.h>
+#endif
 
 /* [XATIME] diagnostic: measure actual wall-clock voice playback duration vs
  * expected, and the gap between consecutive voice fires, to determine whether
@@ -25,7 +29,7 @@ static Uint32 s_xaPrevFireMs  = 0;
  * when the vblank watchdog (sd_call.c, D_800C1688: elapsed > audioLength+32)
  * queued the stop task — i.e. every line held its 'streaming' state for
  * ~0.53s (32 vblanks) PAST the audio, and that pad is the authored
- * inter-line rhythm of every voiced cutscene. OpenAL drain fires the moment
+ * inter-line rhythm of every voiced cutscene. Host-side drain fires the moment
  * the samples end, so each line advanced ~0.5s early and long dialogs
  * compressed, running the voices ahead of the scene. Hold the finished
  * signal until the PSX watchdog moment (play start + (length+32)/60 s). */
@@ -44,15 +48,14 @@ static Uint32 s_xaPadEndMs = 0;
  * tightly timed scenes.) */
 static Uint32 s_xaSeekEndMs = 0;
 
-/* Console-freeze hold: the console zeroes game dt but OpenAL kept playing,
- * running the voice ahead of the frozen scene. While held, the source is
+/* Console-freeze hold: the console zeroes game dt but host audio kept playing,
+ * running the voice ahead of the frozen scene. While held, the sink is
  * paused and Update does nothing; on release the pad/diagnostic clocks are
  * shifted by the held duration so pacing resumes where it left off. */
 static int    s_xaPauseHold    = 0;
 static Uint32 s_xaPauseStartMs = 0;
 
 /* Resolved from main_pc.c (where -data sets it). */
-extern const char* PcPort_GetGameDataPath(void);
 extern const char* PcPort_GetGameDiscPath(void);
 
 /* BIN/CUE disc image sector geometry. Each "raw" sector on a PSX BIN/CUE
@@ -64,14 +67,14 @@ extern const char* PcPort_GetGameDiscPath(void);
  *    8 bytes EDC + Q parity (or unused for Form 2)
  * The XA decoder operates on the 2336-byte slice that starts at the
  * subheader (i.e. offset +16 into the raw sector) — matching the layout
- * of disc_extract/XA/*.xa (which are pre-extracted disc sectors with the
+ * of extracted XA files (which are pre-extracted disc sectors with the
  * 16-byte sync+header stripped). So to read XA sector K of fileIdx N
  * from the disc image, seek to:
  *   (g_FileXaLoc[N] + K) * 2352 + 16     and read 2336 bytes. */
 #define BIN_SECTOR_SIZE     2352
 #define BIN_SECTOR_HDR_SIZE 16
 
-// Minimal struct definitions matching decomp layout
+/* Minimal struct definitions matching decomp layout. */
 typedef struct {
     uint8_t xaFileIdx_0;
     uint8_t pad_1[3];
@@ -81,18 +84,21 @@ typedef struct {
     uint8_t field_8_24;
 } s_XaItemData;
 
-typedef struct {
-    uint16_t cdErrorCount_0;
-    uint16_t xaAudioIdxCheck_2;
-    uint16_t xaAudioIdx_4;
-    // ... rest not needed
-} s_Sd_AudioWork;
-
-// Externs from decomp
+/* Externs from decomp. */
 extern s_XaItemData g_XaItemData[727];
 
-// PC wrapper to signal playback finished
+/* PC wrapper to signal playback finished. */
 extern void Xa_SignalPlaybackFinished(void);
+/* libsd (src/bodyprog/libsd/smf_snd.c): the SPU CD-input mix switch. */
+extern void SsSetSerialAttr(char s_num, char attr, char mode);
+
+static int UseSoftwareSink(void) {
+#if defined(SH_NO_OPENAL)
+    return 1;
+#else
+    return PcAudioConfig_UsesSoftwareSpu();
+#endif
+}
 
 /* Shared disc-image handle for XA streaming. Opened lazily on the first
  * playback (rather than at init) so the player still loads gracefully
@@ -121,24 +127,25 @@ static int EnsureBinOpen(void) {
 static const int16_t g_FilterPos[16] = {0, 60, 115,  98, 122, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
 static const int16_t g_FilterNeg[16] = {0,  0, -52, -55, -60, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
 
-// XA sector constants
-#define XA_SECTOR_SIZE 2336
-#define XA_SUBHEADER_SIZE 8
-#define XA_PAYLOAD_OFFSET 8
-#define XA_GROUPS_PER_SECTOR 18
-#define XA_GROUP_SIZE 128
-#define XA_SAMPLES_PER_SECTOR 4032  // 18 * 224 samples total (stereo: 2016 per channel)
+/* XA sector constants. */
+#define XA_SECTOR_SIZE        2336
+#define XA_PAYLOAD_OFFSET     8
+#define XA_GROUPS_PER_SECTOR  18
+#define XA_GROUP_SIZE         128
+#define XA_SAMPLES_PER_SECTOR 4032  /* 18 * 224 samples total (stereo: 2016 per channel) */
 
-// OpenAL buffer management
-#define XA_NUM_BUFFERS 8
-#define XA_SECTORS_PER_BUFFER 4
-#define XA_SAMPLES_PER_BUFFER (XA_SECTORS_PER_BUFFER * XA_SAMPLES_PER_SECTOR / 2)  // stereo
+/* Streaming buffer geometry. */
+#define XA_NUM_BUFFERS         8
+#define XA_SECTORS_PER_BUFFER  4
+#define XA_SAMPLES_PER_BUFFER  (XA_SECTORS_PER_BUFFER * XA_SAMPLES_PER_SECTOR / 2)  /* stereo frames */
+#define XA_QUEUE_TARGET_FRAMES (XA_SAMPLES_PER_BUFFER * 4)
 
 typedef struct {
-    FILE* file;
+#if !defined(SH_NO_OPENAL)
     ALuint alSource;
     ALuint alBuffers[XA_NUM_BUFFERS];
-    int16_t* pcmBuffer;  // temp decode buffer
+#endif
+    int16_t* pcmBuffer;  /* temp decode buffer */
 
     uint16_t xaIdx;
     /* Disc-absolute sector where this XA file's data begins. Pulled from
@@ -152,7 +159,6 @@ typedef struct {
 
     int sampleRate;
     int isStereo;
-    int bitDepth;
 
     /* XA channel multiplex filter: only sectors whose subheader matches
      * (filterFile, filterChannel) belong to the current voice line.
@@ -163,32 +169,33 @@ typedef struct {
 
     int isPlaying;
     int needsInitialFill;
+    int finishSignaled;
 
     /* ADPCM history per channel — int32 to hold UNCLAMPED filter feedback,
      * which is critical for accurate IIR prediction near saturation. */
     int32_t lastSamples[2][2];  /* [channel][prev0=newer, prev1=older] */
-
-    /* Debug: if non-zero, replicate L into R after decode (test if R is broken). */
-    int debugForceMono;
 } XaPlayerState;
 
 static XaPlayerState g_XaPlayer = {0};
 
 /* Master XA (FMV/voice) volume multiplier in [0,1], from config/console/options
  * menu. Applied on top of the game-driven per-track gain. s_XaGameGain caches
- * the last game-driven gain so a live master-volume change can be re-applied to
- * an already-playing source without waiting for the next Sd_SetVolXa. */
+ * the last game-driven gain for the legacy OpenAL sink so a live master-volume
+ * change applies immediately without waiting for the next Sd_SetVolXa. */
 float g_PcXaVolume = 1.0f;
+#if !defined(SH_NO_OPENAL)
 static float s_XaGameGain = 1.0f;
+#endif
 
 /* ---- WAV override (voice modding) ----------------------------------------
  * gamedata/load/XA/xa_NNNN.wav replaces voice line NNNN (the g_XaItemData
  * index; the launcher's Voices tool writes them). 16-bit PCM (8-bit accepted),
- * mono or stereo, any sample rate: OpenAL resamples, so a microphone take
- * plays as recorded. The line keeps the AUTHORED pacing: the finished signal
- * still waits for the original pad, so a shorter take does not rush the
- * scene, and the page-advance hold stretches to cover a longer take so it is
- * not cut off. Gated on allow_loose_files like the rest of the load folder. */
+ * mono or stereo, any sample rate. The line keeps the AUTHORED pacing: the
+ * finished signal still waits for the original pad, so a shorter take does not
+ * rush the scene, and the page-advance hold stretches to cover a longer take
+ * so it is not cut off. Gated on allow_loose_files like the rest of the load
+ * folder. Fed one pcmBuffer chunk per "sector" so the drain/finish logic runs
+ * unchanged. */
 static unsigned char* s_ovPcm    = NULL; /* interleaved int16 frames */
 static uint32_t       s_ovBytes  = 0;
 static uint32_t       s_ovPos    = 0;
@@ -203,59 +210,146 @@ static void XaOverride_Free(void)
     s_ovActive = 0;
 }
 
-/* Returns 1 with s_ovPcm filled on success. */
-static int XaOverride_LoadPath(const char* path, int* outRate, int* outStereo)
-{
-    unsigned char* pcm;
-    uint32_t       bytes;
+/* g_XaPlayer.xaIdx while a loose file (not a disc line) is playing. Never a
+ * real g_XaItemData index (727 entries). */
+#define XA_FILE_IDX 0xFFFFu
 
-    if (!XaWav_Load(path, &pcm, &bytes, outRate, outStereo)) return 0;
+/* Always reset gain to full at the start of a new track. The game's audio task
+ * pool emits a Sd_SetVolXa(0,0) "mute-before-seek" early in gameplay
+ * (sd_call.c:1073, inside Sd_XaPreLoadAudio case 0). On PSX the matching
+ * restore happens after the seek completes; on PC the seek path is a no-op via
+ * PsyCross's CdControl, so the restore never fires and the CD/OpenAL gain
+ * stays at zero. Without this reset, every voice line after the first ~20
+ * plays silently (cafe cutscene voices still work because they precede the
+ * mute event). */
+static void Sink_BeginTrack(void)
+{
+    if (!g_XaPlayer.pcmBuffer) {
+        g_XaPlayer.pcmBuffer = (int16_t*)malloc(
+            XA_SECTORS_PER_BUFFER * XA_SAMPLES_PER_SECTOR * 2 * sizeof(int16_t));
+    }
+
+    if (UseSoftwareSink()) {
+        PsyX_AudioResetXa();
+        PsyX_AudioSetXaMasterGain((double)g_PcXaVolume);
+        SpuSetCommonCDVolume(0x7F00, 0x7F00);
+    } else {
+#if !defined(SH_NO_OPENAL)
+        if (!g_XaPlayer.alSource) {
+            alGenSources(1, &g_XaPlayer.alSource);
+            alGenBuffers(XA_NUM_BUFFERS, g_XaPlayer.alBuffers);
+        }
+        s_XaGameGain = 1.0f;
+        alSourcef(g_XaPlayer.alSource, AL_GAIN, s_XaGameGain * g_PcXaVolume);
+#endif
+    }
+}
+
+static void Sink_Stop(void)
+{
+    if (UseSoftwareSink()) {
+        PsyX_AudioResetXa();
+    } else {
+#if !defined(SH_NO_OPENAL)
+        if (g_XaPlayer.alSource) {
+            alSourceStop(g_XaPlayer.alSource);
+            /* Detach all buffers from the source so the next Play starts with a
+             * clean queue. Without this, leftover buffers from the previous
+             * track play before the new audio (audible as "tail of previous
+             * line"). */
+            alSourcei(g_XaPlayer.alSource, AL_BUFFER, 0);
+        }
+#endif
+    }
+}
+
+static int Sink_PushChunk(unsigned int alBuffer, const int16_t* pcm, int frames, int channels)
+{
+    if (UseSoftwareSink()) {
+        (void)alBuffer;
+        return PsyX_AudioPushXaFrames(
+            pcm, (uint32_t)frames, (uint32_t)g_XaPlayer.sampleRate, (uint32_t)channels) != 0;
+    }
+#if !defined(SH_NO_OPENAL)
+    {
+        ALuint buf = (ALuint)alBuffer;
+        ALenum format = (channels == 2) ? AL_FORMAT_STEREO16 : AL_FORMAT_MONO16;
+        alBufferData(buf, format, pcm, (ALsizei)(frames * channels * (int)sizeof(int16_t)),
+                     g_XaPlayer.sampleRate);
+        alSourceQueueBuffers(g_XaPlayer.alSource, 1, &buf);
+        return 1;
+    }
+#else
+    (void)alBuffer;
+    (void)pcm;
+    (void)frames;
+    (void)channels;
+    return 0;
+#endif
+}
+
+static uint32_t StartPcm(uint16_t xaIdx, int rate, int stereo)
+{
+    const uint32_t chunkBytes = XA_SECTORS_PER_BUFFER * XA_SAMPLES_PER_SECTOR * sizeof(int16_t);
+    uint32_t chunks = (s_ovBytes + chunkBytes - 1) / chunkBytes;
+    Uint32 nowMs = SDL_GetTicks();
+
+    g_XaPlayer.baseSector       = 0;
+    g_XaPlayer.xaIdx            = xaIdx;
+    g_XaPlayer.currentSector    = 0;
+    g_XaPlayer.totalSectors     = chunks;
+    g_XaPlayer.remainingSectors = chunks;
+    g_XaPlayer.sampleRate       = rate;
+    g_XaPlayer.isStereo         = stereo;
+    g_XaPlayer.filterFile       = 0;
+    g_XaPlayer.filterChannel    = 0;
+    g_XaPlayer.isPlaying        = 1;
+    g_XaPlayer.needsInitialFill = 1;
+    g_XaPlayer.finishSignaled   = 0;
+    memset(g_XaPlayer.lastSamples, 0, sizeof(g_XaPlayer.lastSamples));
+
+    s_xaPrevFireMs  = nowMs;
+    s_xaPlayStartMs = nowMs;
+    Sink_BeginTrack();
+    return (uint32_t)(((uint64_t)(s_ovBytes / (stereo ? 4u : 2u)) * 1000u) / (unsigned)rate);
+}
+
+/* Takes ownership of pcm. */
+static uint32_t StartFilePcm(unsigned char* pcm, uint32_t bytes, int rate, int stereo, int lineGap)
+{
+    uint32_t wavMs;
+    Uint32   nowMs;
+
     XaOverride_Free();
     s_ovPcm    = pcm;
     s_ovBytes  = bytes;
     s_ovPos    = 0;
     s_ovActive = 1;
-    return 1;
-}
-
-static int XaOverride_Load(uint16_t xaIdx, int* outRate, int* outStereo)
-{
-    char path[1024];
-
-    if (!g_PcConfig.allowLooseFiles) return 0;
-    XaWav_OverridePath(xaIdx, path, sizeof(path));
-    return XaOverride_LoadPath(path, outRate, outStereo);
-}
-
-/* g_XaPlayer.xaIdx while a loose file (not a disc line) is playing. Never a
- * real g_XaItemData index (727 entries). */
-#define XA_FILE_IDX 0xFFFFu
-
-/* One OpenAL source and buffer set for the player's life; gain back to full at
- * every new line (see the note at the end of XaPlayer_Play). */
-static void XaPlayer_EnsureAlReady(void)
-{
-    if (!g_XaPlayer.alSource) {
-        alGenSources(1, &g_XaPlayer.alSource);
-        alGenBuffers(XA_NUM_BUFFERS, g_XaPlayer.alBuffers);
-        g_XaPlayer.pcmBuffer = malloc(XA_SECTORS_PER_BUFFER * XA_SAMPLES_PER_SECTOR * 2 * sizeof(int16_t));
+    wavMs = StartPcm(XA_FILE_IDX, rate, stereo);
+    nowMs = SDL_GetTicks();
+    s_xaPadEndMs  = nowMs + wavMs;
+    s_xaSeekEndMs = (lineGap && g_PcConfig.cutsceneLineGapMs > 0)
+        ? nowMs + (Uint32)g_PcConfig.cutsceneLineGapMs : 0;
+    if (UseSoftwareSink()) {
+        /* The SPU mixes its CD input only while the serial attribute is on; the
+         * game's XA task switches it on after every Play and off after every
+         * Stop (sd_call.c), and this file plays outside that task. */
+        SsSetSerialAttr(0, 0, 1);
     }
-    s_XaGameGain = 1.0f;
-    alSourcef(g_XaPlayer.alSource, AL_GAIN, s_XaGameGain * g_PcXaVolume);
+    return wavMs;
 }
 
-// Clamp s32 to s16
+/* Clamp s32 to s16. */
 static int16_t ClampS16(int32_t val) {
     if (val > 32767) return 32767;
     if (val < -32768) return -32768;
     return (int16_t)val;
 }
 
-// Parse XA subheader (byte 3 = coding info)
-static void ParseXaSubheader(uint8_t coding, int* outStereo, int* outSampleRate, int* outBitDepth) {
+/* Parse XA subheader (byte 3 = coding info). */
+static void ParseXaSubheader(uint8_t coding, int* outStereo, int* outSampleRate) {
     *outStereo = coding & 1;
-    *outSampleRate = (coding >> 2) & 3;  // 0=37800Hz, 1=18900Hz
-    *outBitDepth = (coding >> 4) & 1;     // 0=4bit, 1=8bit
+    *outSampleRate = (coding >> 2) & 3;  /* 0=37800Hz, 1=18900Hz */
 }
 
 /* Decode 28 ADPCM samples from one sub-block of a sound group.
@@ -313,20 +407,11 @@ static int DecodeXaSector(const uint8_t* sector, int16_t* pcmOut) {
         return 0;
     }
 
-    /* One-time dump of the first group's headers from the very first sector
-     * we ever decode in this session — so we can verify shift/filter values. */
-    static int s_HasDumped = 0;
-    if (!s_HasDumped) {
-        s_HasDumped = 1;
-        const uint8_t* g0 = sector + XA_PAYLOAD_OFFSET;
-        for (int sb = 0; sb < 8; sb++) {
-            uint8_t h = (g0 + 4)[sb];
-        }
-    }
-
     int16_t* out = pcmOut;
     int written = 0;
+#ifdef SH_XA_DUMP
     int16_t* outStart = out;
+#endif
 
     for (int g = 0; g < XA_GROUPS_PER_SECTOR; g++) {
         const uint8_t* group = sector + XA_PAYLOAD_OFFSET + g * XA_GROUP_SIZE;
@@ -355,76 +440,52 @@ static int DecodeXaSector(const uint8_t* sector, int16_t* pcmOut) {
         }
     }
 
-    /* Diagnostics: dump min/max/range and a sample mid-sector slice. */
-    static int s_DumpedSamples = 0;
-    if (!s_DumpedSamples && isStereo && written >= 4032) {
-        s_DumpedSamples = 1;
-        int16_t lMin=32767, lMax=-32768, rMin=32767, rMax=-32768;
-        long long lSum=0, rSum=0;
-        for (int i = 0; i < written; i += 2) {
-            int16_t lv = outStart[i], rv = outStart[i+1];
-            if (lv < lMin) lMin = lv; if (lv > lMax) lMax = lv;
-            if (rv < rMin) rMin = rv; if (rv > rMax) rMax = rv;
-            lSum += lv; rSum += rv;
-        }
-        /* Mid-sector slice: stereo pairs at offset 1000 (sample ~T1000 of first sector) */
-    }
-
 #ifdef SH_XA_DUMP
     /* DEBUG: dump decoded PCM to a .wav file (first 8 sectors of the very first
-     * track). Lets us listen to the raw decoded output independently of OpenAL.
-     * Compile with -DSH_XA_DUMP to enable; off in release. */
-    static FILE*    s_WavFile      = NULL;
-    static int      s_WavSectors   = 0;
-    static uint32_t s_WavDataBytes = 0;
-    if (s_WavSectors < 8 && isStereo) {
-        if (!s_WavFile) {
-            s_WavFile = fopen("xa_dump.wav", "wb");
-            if (s_WavFile) {
-                /* Write a placeholder WAV header (will patch lengths on close). */
-                uint8_t hdr[44] = {0};
-                memcpy(hdr,    "RIFF", 4);
-                memcpy(hdr+8,  "WAVE", 4);
-                memcpy(hdr+12, "fmt ", 4);
-                hdr[16] = 16;          /* fmt chunk size = 16 */
-                hdr[20] = 1;           /* PCM */
-                hdr[22] = 2;           /* channels */
-                uint32_t sr = (uint32_t)g_XaPlayer.sampleRate;
-                memcpy(hdr+24, &sr, 4);
-                uint32_t br = sr * 2 * 2;  /* byte rate = sr * channels * bytesPerSample */
-                memcpy(hdr+28, &br, 4);
-                hdr[32] = 4;           /* block align = channels * bytesPerSample */
-                hdr[34] = 16;          /* bits per sample */
-                memcpy(hdr+36, "data", 4);
-                fwrite(hdr, 1, 44, s_WavFile);
+     * track). Compile with -DSH_XA_DUMP to enable; off in release. */
+    {
+        static FILE*    s_WavFile      = NULL;
+        static int      s_WavSectors   = 0;
+        static uint32_t s_WavDataBytes = 0;
+        if (s_WavSectors < 8 && isStereo) {
+            if (!s_WavFile) {
+                s_WavFile = fopen("xa_dump.wav", "wb");
+                if (s_WavFile) {
+                    uint8_t hdr[44] = {0};
+                    memcpy(hdr,    "RIFF", 4);
+                    memcpy(hdr+8,  "WAVE", 4);
+                    memcpy(hdr+12, "fmt ", 4);
+                    hdr[16] = 16;          /* fmt chunk size = 16 */
+                    hdr[20] = 1;           /* PCM */
+                    hdr[22] = 2;           /* channels */
+                    uint32_t sr = (uint32_t)g_XaPlayer.sampleRate;
+                    memcpy(hdr+24, &sr, 4);
+                    uint32_t br = sr * 2 * 2;
+                    memcpy(hdr+28, &br, 4);
+                    hdr[32] = 4;           /* block align */
+                    hdr[34] = 16;          /* bits per sample */
+                    memcpy(hdr+36, "data", 4);
+                    fwrite(hdr, 1, 44, s_WavFile);
+                }
             }
-        }
-        if (s_WavFile) {
-            fwrite(outStart, 1, written * sizeof(int16_t), s_WavFile);
-            s_WavDataBytes += written * sizeof(int16_t);
-            s_WavSectors++;
-            if (s_WavSectors == 8) {
-                /* Patch RIFF and data chunk sizes in header. */
-                uint32_t dataSize = s_WavDataBytes;
-                uint32_t riffSize = dataSize + 36;
-                fseek(s_WavFile, 4, SEEK_SET);
-                fwrite(&riffSize, 4, 1, s_WavFile);
-                fseek(s_WavFile, 40, SEEK_SET);
-                fwrite(&dataSize, 4, 1, s_WavFile);
-                fclose(s_WavFile);
-                s_WavFile = NULL;
+            if (s_WavFile) {
+                fwrite(outStart, 1, (size_t)written * sizeof(int16_t), s_WavFile);
+                s_WavDataBytes += (uint32_t)((size_t)written * sizeof(int16_t));
+                s_WavSectors++;
+                if (s_WavSectors == 8) {
+                    uint32_t dataSize = s_WavDataBytes;
+                    uint32_t riffSize = dataSize + 36;
+                    fseek(s_WavFile, 4, SEEK_SET);
+                    fwrite(&riffSize, 4, 1, s_WavFile);
+                    fseek(s_WavFile, 40, SEEK_SET);
+                    fwrite(&dataSize, 4, 1, s_WavFile);
+                    fclose(s_WavFile);
+                    s_WavFile = NULL;
+                }
             }
         }
     }
 #endif
-
-    /* DEBUG: force mono — duplicate L into R channel.
-     * If voice becomes clean with this enabled, R-channel decode is broken. */
-    if (g_XaPlayer.debugForceMono && isStereo) {
-        for (int i = 0; i < written; i += 2) {
-            outStart[i+1] = outStart[i];
-        }
-    }
 
     return written;
 }
@@ -467,14 +528,14 @@ static int ReadXaSectorFromBin(uint32_t baseSector, uint32_t sectorIndex,
  * Every voice clip on the USA disc is stereo 37800 (verified by reading all
  * 726 subheaders: sectors = 630*frames/2016), but PAL/JP discs go through
  * this path too, so derive from the parsed format instead of assuming. */
-static uint32_t CalculateSectorsFromDuration(uint32_t vyncFrames, int sampleRate, int isStereo) {
+static uint32_t CalculateSectorsFromDuration(uint32_t vsyncFrames, int sampleRate, int isStereo) {
     uint32_t samplesPerFrame  = (uint32_t)sampleRate / 60u;
     uint32_t samplesPerSector = isStereo ? 2016u : 4032u;
-    uint32_t totalSamples     = samplesPerFrame * vyncFrames;
-    return (totalSamples + samplesPerSector - 1) / samplesPerSector; // round up
+    uint32_t totalSamples     = samplesPerFrame * vsyncFrames;
+    return (totalSamples + samplesPerSector - 1) / samplesPerSector; /* round up */
 }
 
-// Initialize playback for a specific XA index
+/* Initialize playback for a specific XA index. */
 void XaPlayer_Play(uint16_t xaIdx) {
     XaSide_Stop();
     /* Every rejection must clear the streaming-state flags:
@@ -492,100 +553,91 @@ void XaPlayer_Play(uint16_t xaIdx) {
     uint16_t fileIdx = item->xaFileIdx_0;
 
     if (fileIdx < 1 || fileIdx > 9) {
-        SH_DBG("[XA] Play REJECTED: xaIdx=%u fileIdx=%u out of range (zero g_XaItemData row?)", xaIdx, fileIdx);
+        SH_DBG("[XA] Play REJECTED: xaIdx=%u fileIdx=%u out of range (zero g_XaItemData row?)",
+               xaIdx, fileIdx);
         Xa_SignalPlaybackFinished();
         return;
     }
 
-
-    // Stop any current playback
+    /* Stop any current playback. */
     if (g_XaPlayer.isPlaying) {
         XaPlayer_Stop();
     }
 
     {
-        int ovRate = 0, ovStereo = 0;
-        if (XaOverride_Load(xaIdx, &ovRate, &ovStereo)) {
-            const uint32_t chunkBytes = XA_SECTORS_PER_BUFFER * XA_SAMPLES_PER_SECTOR * sizeof(int16_t);
-            uint32_t chunks  = (s_ovBytes + chunkBytes - 1) / chunkBytes;
-            uint32_t wavMs   = (uint32_t)(((uint64_t)(s_ovBytes / (ovStereo ? 4u : 2u)) * 1000u) / (unsigned)ovRate);
-            uint32_t origMs  = ((uint32_t)item->audioLength_8_bits * 1000u) / 60u;
-            Uint32   nowMs   = SDL_GetTicks();
+        char           path[1024];
+        unsigned char* pcm;
+        uint32_t       bytes;
+        int            ovRate = 0, ovStereo = 0;
 
-            g_XaPlayer.file             = NULL;
-            g_XaPlayer.baseSector       = 0;
-            g_XaPlayer.xaIdx            = xaIdx;
-            g_XaPlayer.currentSector    = 0;
-            g_XaPlayer.totalSectors     = chunks;
-            g_XaPlayer.remainingSectors = chunks;
-            g_XaPlayer.sampleRate       = ovRate;
-            g_XaPlayer.isStereo         = ovStereo;
-            g_XaPlayer.bitDepth         = 0;
-            g_XaPlayer.filterFile       = 0;
-            g_XaPlayer.filterChannel    = 0;
-            g_XaPlayer.isPlaying        = 1;
-            g_XaPlayer.needsInitialFill = 1;
-            g_XaPlayer.debugForceMono   = 0;
-            memset(g_XaPlayer.lastSamples, 0, sizeof(g_XaPlayer.lastSamples));
+        XaWav_OverridePath(xaIdx, path, sizeof(path));
+        if (g_PcConfig.allowLooseFiles && XaWav_Load(path, &pcm, &bytes, &ovRate, &ovStereo)) {
+            uint32_t origMs = ((uint32_t)item->audioLength_8_bits * 1000u) / 60u;
+            uint32_t wavMs;
+            Uint32   nowMs;
 
-            s_xaPrevFireMs    = nowMs;
-            s_xaPlayStartMs   = nowMs;
-            s_xaPadEndMs      = nowMs + (((uint32_t)item->audioLength_8_bits + 32u) * 1000u) / 60u;
-            s_xaSeekEndMs     = Pc_XaSeek_LineDelayMs();
+            XaOverride_Free();
+            s_ovPcm    = pcm;
+            s_ovBytes  = bytes;
+            s_ovPos    = 0;
+            s_ovActive = 1;
+            wavMs = StartPcm(xaIdx, ovRate, ovStereo);
+            nowMs = SDL_GetTicks();
+            /* Authored pad keeps the scene's rhythm; the gap covers the longer take. */
+            s_xaPadEndMs  = nowMs + (((uint32_t)item->audioLength_8_bits + 32u) * 1000u) / 60u;
+            s_xaSeekEndMs = Pc_XaSeek_LineDelayMs();
             if (s_xaSeekEndMs) s_xaSeekEndMs += nowMs;
-
             SH_DBG("[XA] override xa_%04u.wav %s %dHz %ums (authored %ums)",
                    (unsigned)xaIdx, ovStereo ? "stereo" : "mono", ovRate, wavMs, origMs);
-            XaPlayer_EnsureAlReady();
             return;
         }
     }
 
-    // Resolve disc base sector for this XA file (and open the BIN if needed)
+    /* Resolve disc base sector for this XA file (and open the BIN if needed). */
     uint32_t baseSector = BeginXaStream(fileIdx);
     if (!baseSector) {
-        SH_DBG("[XA] Play REJECTED: xaIdx=%u fileIdx=%u — BeginXaStream failed (disc image?)", xaIdx, fileIdx);
+        SH_DBG("[XA] Play REJECTED: xaIdx=%u fileIdx=%u — BeginXaStream failed (disc image?)",
+               xaIdx, fileIdx);
         Xa_SignalPlaybackFinished();
         return;
     }
 
-    // Peek the first sector's subheader to learn the audio format AND the
-    // (file, channel) filter — XA streams are multiplexed across many channels.
+    /* Peek the first sector's subheader to learn the audio format AND the
+     * (file, channel) filter — XA streams are multiplexed across many channels. */
     uint8_t firstSector[XA_SECTOR_SIZE];
     if (!ReadXaSectorFromBin(baseSector, item->sector_4_bits, firstSector)) {
-        SH_DBG("[XA] Play REJECTED: xaIdx=%u fileIdx=%u sector=%u — first-sector read failed", xaIdx, fileIdx, (uint32_t)item->sector_4_bits);
+        SH_DBG("[XA] Play REJECTED: xaIdx=%u fileIdx=%u sector=%u — first-sector read failed",
+               xaIdx, fileIdx, (uint32_t)item->sector_4_bits);
         Xa_SignalPlaybackFinished();
         return;
     }
     const uint8_t* headBuf = firstSector; /* first 8 bytes = subheader */
-    int isStereo, srCode, bitDepth;
-    ParseXaSubheader(headBuf[3], &isStereo, &srCode, &bitDepth);
+    int isStereo, srCode;
+    ParseXaSubheader(headBuf[3], &isStereo, &srCode);
     int sampleRate = (srCode == 0) ? 37800 : 18900;
 
     uint8_t filterFile    = headBuf[0];
     uint8_t filterChannel = headBuf[1];
 
-
-    // Calculate number of sectors to read
-    // audioLength_8 is in VSync frames; convert to sectors
+    /* Calculate number of sectors to read; audioLength_8 is in VSync frames. */
     uint32_t numSectors = CalculateSectorsFromDuration(item->audioLength_8_bits, sampleRate, isStereo);
 
-    g_XaPlayer.file = s_BinFile;   /* shared — never fclose'd per track */
-    g_XaPlayer.baseSector = baseSector;
-    g_XaPlayer.xaIdx = xaIdx;
-    g_XaPlayer.currentSector = item->sector_4_bits;
-    g_XaPlayer.totalSectors = numSectors;
+    g_XaPlayer.baseSector       = baseSector;
+    g_XaPlayer.xaIdx            = xaIdx;
+    g_XaPlayer.currentSector    = item->sector_4_bits;
+    g_XaPlayer.totalSectors     = numSectors;
     g_XaPlayer.remainingSectors = numSectors;
-    g_XaPlayer.sampleRate = sampleRate;
-    g_XaPlayer.isStereo = isStereo;
-    g_XaPlayer.bitDepth = bitDepth;
-    g_XaPlayer.filterFile = filterFile;
-    g_XaPlayer.filterChannel = filterChannel;
-    g_XaPlayer.isPlaying = 1;
+    g_XaPlayer.sampleRate       = sampleRate;
+    g_XaPlayer.isStereo         = isStereo;
+    g_XaPlayer.filterFile       = filterFile;
+    g_XaPlayer.filterChannel    = filterChannel;
+    g_XaPlayer.isPlaying        = 1;
     g_XaPlayer.needsInitialFill = 1;
+    g_XaPlayer.finishSignaled   = 0;
     {
         Uint32 nowMs = SDL_GetTicks();
-        uint32_t expMs = (uint32_t)(((uint64_t)numSectors * (XA_SAMPLES_PER_SECTOR / 2u) * 1000u) / (unsigned)sampleRate);
+        uint32_t expMs = (uint32_t)(((uint64_t)numSectors * (XA_SAMPLES_PER_SECTOR / 2u) * 1000u) /
+                                    (unsigned)sampleRate);
         SH_DBG("[XATIME] Play xaIdx=%u sectors=%u expMs=%u gapSinceLastFireMs=%u",
                xaIdx, numSectors, expMs, s_xaPrevFireMs ? (nowMs - s_xaPrevFireMs) : 0);
         s_xaPrevFireMs  = nowMs;
@@ -599,35 +651,17 @@ void XaPlayer_Play(uint16_t xaIdx) {
            isStereo ? "stereo" : "mono", sampleRate, filterFile, filterChannel);
     /* Reset per-track ADPCM filter state. */
     memset(g_XaPlayer.lastSamples, 0, sizeof(g_XaPlayer.lastSamples));
-    /* Mono replication test confirmed not the issue — leave off. */
-    g_XaPlayer.debugForceMono = 0;
 
-    /* Always reset gain to full at the start of a new track. The game's
-     * audio task pool emits a Sd_SetVolXa(0,0) "mute-before-seek" early
-     * in gameplay (sd_call.c:1073, inside Sd_XaPreLoadAudio case 0).
-     * On PSX the matching restore happens after the seek completes; on
-     * PC the seek path is a no-op via PsyCross's CdControl, so the
-     * restore never fires and the OpenAL source gain stays stuck at
-     * 0.0 for the rest of the session. Without this reset, every voice
-     * line after the first ~20 plays silently (cafe cutscene voices
-     * still work because they precede the mute event). */
-    XaPlayer_EnsureAlReady();
+    Sink_BeginTrack();
 }
 
 void XaPlayer_Stop(void) {
-
     if (g_XaPlayer.isPlaying) {
         SH_DBG("[XA] Stop xaIdx=%u (remaining=%u/%u sectors)",
                (unsigned)g_XaPlayer.xaIdx, g_XaPlayer.remainingSectors, g_XaPlayer.totalSectors);
     }
 
-    if (g_XaPlayer.alSource) {
-        alSourceStop(g_XaPlayer.alSource);
-        /* Detach all buffers from the source so the next Play starts with a
-         * clean queue. Without this, leftover buffers from the previous track
-         * play before the new audio (audible as "tail of previous line"). */
-        alSourcei(g_XaPlayer.alSource, AL_BUFFER, 0);
-    }
+    Sink_Stop();
 
     g_XaPlayer.isPlaying = 0;
     Pc_Lip_Stop();
@@ -640,159 +674,48 @@ void XaPlayer_Stop(void) {
     Xa_SignalPlaybackFinished();
 }
 
-/* Plays what s_ovPcm holds as a loose file. */
-static uint32_t StartFileFromOverride(int rate, int stereo, int lineGap)
-{
-    Uint32 nowMs;
-    uint32_t chunks, wavMs;
-    const uint32_t chunkBytes = XA_SECTORS_PER_BUFFER * XA_SAMPLES_PER_SECTOR * sizeof(int16_t);
-
-    chunks = (s_ovBytes + chunkBytes - 1) / chunkBytes;
-    wavMs  = (uint32_t)(((uint64_t)(s_ovBytes / (stereo ? 4u : 2u)) * 1000u) / (unsigned)rate);
-    nowMs  = SDL_GetTicks();
-
-    g_XaPlayer.file             = NULL;
-    g_XaPlayer.baseSector       = 0;
-    g_XaPlayer.xaIdx            = XA_FILE_IDX;
-    g_XaPlayer.currentSector    = 0;
-    g_XaPlayer.totalSectors     = chunks;
-    g_XaPlayer.remainingSectors = chunks;
-    g_XaPlayer.sampleRate       = rate;
-    g_XaPlayer.isStereo         = stereo;
-    g_XaPlayer.bitDepth         = 0;
-    g_XaPlayer.filterFile       = 0;
-    g_XaPlayer.filterChannel    = 0;
-    g_XaPlayer.isPlaying        = 1;
-    g_XaPlayer.needsInitialFill = 1;
-    g_XaPlayer.debugForceMono   = 0;
-    memset(g_XaPlayer.lastSamples, 0, sizeof(g_XaPlayer.lastSamples));
-
-    s_xaPrevFireMs    = nowMs;
-    s_xaPlayStartMs   = nowMs;
-    s_xaPadEndMs      = nowMs + wavMs;
-    s_xaSeekEndMs     = (lineGap && g_PcConfig.cutsceneLineGapMs > 0) ? nowMs + (Uint32)g_PcConfig.cutsceneLineGapMs : 0;
-
-    XaPlayer_EnsureAlReady();
-    return wavMs;
-}
-
-int XaPlayer_PlayFile(const char* path)
-{
-    int      rate = 0, stereo = 0;
-    FILE*    probe;
-    uint32_t wavMs;
-
-    if (!g_PcConfig.allowLooseFiles) return 0;
-    /* Existence check before Stop: a missing file must not cut a pad tail. */
-    probe = fopen(path, "rb");
-    if (!probe) return 0;
-    fclose(probe);
-
-    /* A disc line still producing audio keeps the source (the box can sit over
-     * the tail of a longer stream) and the file is mixed into it; its pad tail
-     * (audio drained, finish signal pending) may be cut instead. */
-    if (g_XaPlayer.isPlaying && g_XaPlayer.xaIdx != XA_FILE_IDX && Xa_IsVoiceAudioDraining()) {
-        return XaSide_Start(path, g_XaPlayer.sampleRate, g_XaPlayer.isStereo);
-    }
-
-    if (g_XaPlayer.isPlaying) {
-        XaPlayer_Stop();
-    }
-    if (!XaOverride_LoadPath(path, &rate, &stereo)) return 0;
-    wavMs = StartFileFromOverride(rate, stereo, 1);
-    SH_DBG("[XA] file %s %s %dHz %ums", path, stereo ? "stereo" : "mono", rate, wavMs);
-    return 1;
-}
-
-int XaPlayer_FileAudible(void)
-{
-    if (XaSide_Active()) return 1;
-    return g_XaPlayer.xaIdx == XA_FILE_IDX && Xa_IsVoiceAudioDraining();
-}
-
-void XaPlayer_StopFile(void)
-{
-    XaSide_Stop();
-    if (g_XaPlayer.isPlaying && g_XaPlayer.xaIdx == XA_FILE_IDX) {
-        XaPlayer_Stop();
-    }
-}
-
-// Fill a single OpenAL buffer with decoded XA data
-static void FillBuffer(ALuint buffer) {
-    if (!g_XaPlayer.remainingSectors) {
-        return;
-    }
-
-    // Decode sectors into PCM
-    int16_t* pcmPtr = g_XaPlayer.pcmBuffer;
-    int sectorsThisBuffer = (g_XaPlayer.remainingSectors > XA_SECTORS_PER_BUFFER) ?
-                            XA_SECTORS_PER_BUFFER : g_XaPlayer.remainingSectors;
-
-    for (int s = 0; s < sectorsThisBuffer; s++) {
-        uint8_t sectorData[XA_SECTOR_SIZE];
-        if (!ReadXaSectorFromBin(g_XaPlayer.baseSector,
-                                 g_XaPlayer.currentSector + s,
-                                 sectorData)) {
-            g_XaPlayer.isPlaying = 0;
-            return;
-        }
-
-        // Decode
-        DecodeXaSector(sectorData, pcmPtr);
-        pcmPtr += XA_SAMPLES_PER_SECTOR * sizeof(int16_t);
-    }
-
-    // Queue buffer to OpenAL
-    int sampleBytes = sectorsThisBuffer * XA_SAMPLES_PER_SECTOR * sizeof(int16_t);
-    alBufferData(buffer, AL_FORMAT_STEREO16, g_XaPlayer.pcmBuffer,
-                 sampleBytes, g_XaPlayer.sampleRate);
-    alSourceQueueBuffers(g_XaPlayer.alSource, 1, &buffer);
-
-    g_XaPlayer.currentSector += sectorsThisBuffer;
-    g_XaPlayer.remainingSectors -= sectorsThisBuffer;
-}
-
 void XaPlayer_PlayWithParams(uint16_t xaIdx, uint16_t fileIdx, uint32_t sectorOffset, uint32_t numSectors) {
-    // Alternative entry point (not used yet)
+    /* Alternative entry point (not used yet). */
+    (void)fileIdx;
+    (void)sectorOffset;
+    (void)numSectors;
     XaPlayer_Play(xaIdx);
 }
 
-/* alBufferData copies, so the mixed frames can be committed straight away. */
-static const int16_t* MixSide(const int16_t* pcm, int frames) {
+static int MixAndPushFrames(unsigned int alBuffer, const int16_t* pcm, int frames, int channels) {
     static int16_t s_mixBuf[XA_SECTORS_PER_BUFFER * XA_SAMPLES_PER_SECTOR];
-    uint32_t mixed = XaSide_Mix(pcm, s_mixBuf, (uint32_t)frames, g_XaPlayer.isStereo ? 2 : 1);
-    if (!mixed) return pcm;
+    uint32_t mixed = XaSide_Mix(pcm, s_mixBuf, (uint32_t)frames, channels);
+    if (!Sink_PushChunk(alBuffer, mixed ? s_mixBuf : pcm, frames, channels)) {
+        return 0;
+    }
     XaSide_Advance(mixed);
-    return s_mixBuf;
+    return 1;
 }
 
-/* Decode up to XA_SECTORS_PER_BUFFER MATCHING sectors (skipping interleaved
- * sectors of other channels) into the PCM scratch buffer and upload to a
- * given AL buffer. Returns total int16 samples written. */
-static int FillAndUploadOne(ALuint alBuffer) {
-    if (g_XaPlayer.remainingSectors == 0) return 0;
+/* Decode up to XA_SECTORS_PER_BUFFER matching sectors (or the next override WAV
+ * chunk) into pcmBuffer and push to the active sink. Returns frames queued. */
+static int FillAndQueueOne(unsigned int alBuffer) {
+    if (g_XaPlayer.remainingSectors == 0 || !g_XaPlayer.pcmBuffer) return 0;
 
     if (s_ovActive) {
-        /* Override: one PCM chunk per "sector" so the drain logic below is
-         * shared unchanged. */
         const uint32_t chunkBytes = XA_SECTORS_PER_BUFFER * XA_SAMPLES_PER_SECTOR * sizeof(int16_t);
+        int channels = g_XaPlayer.isStereo ? 2 : 1;
         uint32_t n = s_ovBytes - s_ovPos;
+        int frames;
+        if (n > chunkBytes) n = chunkBytes;
         if (n == 0) {
             g_XaPlayer.remainingSectors = 0;
             return 0;
         }
-        if (n > chunkBytes) n = chunkBytes;
         memcpy(g_XaPlayer.pcmBuffer, s_ovPcm + s_ovPos, n);
+        frames = (int)(n / (uint32_t)(channels * 2));
+        if (!MixAndPushFrames(alBuffer, g_XaPlayer.pcmBuffer, frames, channels)) {
+            return 0;
+        }
+        Pc_Lip_Feed(g_XaPlayer.xaIdx, g_XaPlayer.pcmBuffer, frames, g_XaPlayer.sampleRate, channels);
         s_ovPos += n;
-        g_XaPlayer.remainingSectors--;
-        Pc_Lip_Feed(g_XaPlayer.xaIdx, (const int16_t*)g_XaPlayer.pcmBuffer, (int)(n / (g_XaPlayer.isStereo ? 4u : 2u)),
-                    g_XaPlayer.sampleRate, g_XaPlayer.isStereo ? 2 : 1);
-        alBufferData(alBuffer, g_XaPlayer.isStereo ? AL_FORMAT_STEREO16 : AL_FORMAT_MONO16,
-                     MixSide(g_XaPlayer.pcmBuffer, (int)(n / (g_XaPlayer.isStereo ? 4u : 2u))),
-                     (ALsizei)n, g_XaPlayer.sampleRate);
-        alSourceQueueBuffers(g_XaPlayer.alSource, 1, &alBuffer);
-        return (int)(n / sizeof(int16_t));
+        g_XaPlayer.remainingSectors = (s_ovPos >= s_ovBytes) ? 0 : g_XaPlayer.remainingSectors - 1;
+        return frames;
     }
 
     int wantedMatches = (g_XaPlayer.remainingSectors > XA_SECTORS_PER_BUFFER)
@@ -835,22 +758,20 @@ static int FillAndUploadOne(ALuint alBuffer) {
     }
     g_XaPlayer.remainingSectors -= matchedCount;
 
-    int byteCount = totalSamples * (int)sizeof(int16_t);
-    Pc_Lip_Feed(g_XaPlayer.xaIdx, g_XaPlayer.pcmBuffer, totalSamples / (g_XaPlayer.isStereo ? 2 : 1),
-                g_XaPlayer.sampleRate, g_XaPlayer.isStereo ? 2 : 1);
-    ALenum format = g_XaPlayer.isStereo ? AL_FORMAT_STEREO16 : AL_FORMAT_MONO16;
-    alBufferData(alBuffer, format, MixSide(g_XaPlayer.pcmBuffer, totalSamples / (g_XaPlayer.isStereo ? 2 : 1)),
-                 byteCount, g_XaPlayer.sampleRate);
-    alSourceQueueBuffers(g_XaPlayer.alSource, 1, &alBuffer);
-
-    return totalSamples;
+    int channels = g_XaPlayer.isStereo ? 2 : 1;
+    int frames = totalSamples / channels;
+    if (!MixAndPushFrames(alBuffer, g_XaPlayer.pcmBuffer, frames, channels)) {
+        return 0;
+    }
+    Pc_Lip_Feed(g_XaPlayer.xaIdx, g_XaPlayer.pcmBuffer, frames, g_XaPlayer.sampleRate, channels);
+    return frames;
 }
 
 void XaPlayer_Update(void) {
     if (s_xaPauseHold) return;
     if (!g_XaPlayer.isPlaying) return;
 
-    if (g_XaPlayer.needsInitialFill && s_xaSeekEndMs != 0) {
+    if (s_xaSeekEndMs != 0) {
         Uint32 nowMs = SDL_GetTicks();
         if ((Sint32)(nowMs - s_xaSeekEndMs) < 0) return;
         /* The seek is over: the clocks were stamped at Play, so move them
@@ -860,81 +781,94 @@ void XaPlayer_Update(void) {
         s_xaSeekEndMs   = 0;
     }
 
-    /* On first Update after Play: queue all buffers fresh (none are
-     * processed because nothing has been queued or played yet). */
-    if (g_XaPlayer.needsInitialFill) {
-        int queued = 0;
-        for (int i = 0; i < XA_NUM_BUFFERS && g_XaPlayer.remainingSectors > 0; i++) {
-            if (FillAndUploadOne(g_XaPlayer.alBuffers[i]) > 0) queued++;
+    if (UseSoftwareSink()) {
+        while (g_XaPlayer.remainingSectors > 0 &&
+               PsyX_AudioGetQueuedXaFrames() < XA_QUEUE_TARGET_FRAMES) {
+            if (FillAndQueueOne(0) <= 0)
+                break;
         }
-        g_XaPlayer.needsInitialFill = 0;
 
-        if (queued > 0) {
-            alSourcePlay(g_XaPlayer.alSource);
+        if (g_XaPlayer.remainingSectors == 0 && !g_XaPlayer.finishSignaled) {
+            g_XaPlayer.finishSignaled = 1;
+            PsyX_AudioFinishXa();
         }
-        return;
-    }
+        if (g_XaPlayer.remainingSectors != 0 || !PsyX_AudioIsXaDrained())
+            return;
+    } else {
+#if !defined(SH_NO_OPENAL)
+        /* On first Update after Play: queue all buffers fresh (none are
+         * processed because nothing has been queued or played yet). */
+        if (g_XaPlayer.needsInitialFill) {
+            int queued = 0;
+            for (int i = 0; i < XA_NUM_BUFFERS && g_XaPlayer.remainingSectors > 0; i++) {
+                if (FillAndQueueOne(g_XaPlayer.alBuffers[i]) > 0) queued++;
+            }
+            g_XaPlayer.needsInitialFill = 0;
 
-    /* Refill any buffers that have finished playing back. */
-    ALint processed = 0;
-    alGetSourcei(g_XaPlayer.alSource, AL_BUFFERS_PROCESSED, &processed);
-    while (processed > 0 && g_XaPlayer.remainingSectors > 0) {
-        ALuint buf;
-        alSourceUnqueueBuffers(g_XaPlayer.alSource, 1, &buf);
-        FillAndUploadOne(buf);
-        processed--;
-    }
-
-    /* If the source underran (e.g. paused mid-stream), re-kick. */
-    ALint sourceState = 0;
-    alGetSourcei(g_XaPlayer.alSource, AL_SOURCE_STATE, &sourceState);
-    if (sourceState != AL_PLAYING && g_XaPlayer.remainingSectors > 0) {
-        alSourcePlay(g_XaPlayer.alSource);
-    }
-
-    /* Detect end-of-playback: no more sectors AND source not playing.
-     * AL_INITIAL counts too — if the initial fill found zero matching
-     * sectors the source never started and would never reach AL_STOPPED. */
-    if (g_XaPlayer.remainingSectors == 0 && sourceState != AL_PLAYING) {
-        /* PSX pacing: hold the finished signal until the vblank-watchdog
-         * moment (see s_xaPadEndMs). An explicit XaPlayer_Stop (skip / next
-         * line preempting) still signals immediately. Wrap-safe compare. */
-        if ((Sint32)(SDL_GetTicks() - s_xaPadEndMs) < 0) {
+            if (queued > 0) {
+                alSourcePlay(g_XaPlayer.alSource);
+            }
             return;
         }
-        SH_DBG("[XA] finished xaIdx=%u (drained) playedMs=%u", (unsigned)g_XaPlayer.xaIdx,
-               (unsigned)(SDL_GetTicks() - s_xaPlayStartMs));
-        g_XaPlayer.isPlaying = 0;
-        Pc_Lip_Stop();
-        /* g_XaPlayer.file aliases the shared s_BinFile — never fclose it
-         * here. The BIN handle is held for the lifetime of the process. */
-        g_XaPlayer.file = NULL;
-        XaOverride_Free();
-        Xa_SignalPlaybackFinished();
 
-        /* A text-box file mixed into this line outlasted it: the rest plays on its own. */
-        {
-            unsigned char* pcm;
-            uint32_t       bytes;
-            int            rate, stereo;
-            if (XaSide_TakeRest(&pcm, &bytes, &rate, &stereo)) {
-                s_ovPcm    = pcm;
-                s_ovBytes  = bytes;
-                s_ovPos    = 0;
-                s_ovActive = 1;
-                StartFileFromOverride(rate, stereo, 0);
-                SH_DBG("[XA] mixed file continues alone after xaIdx line ended");
-            }
+        /* Refill any buffers that have finished playing back. */
+        ALint processed = 0;
+        alGetSourcei(g_XaPlayer.alSource, AL_BUFFERS_PROCESSED, &processed);
+        while (processed > 0 && g_XaPlayer.remainingSectors > 0) {
+            ALuint buf;
+            alSourceUnqueueBuffers(g_XaPlayer.alSource, 1, &buf);
+            FillAndQueueOne(buf);
+            processed--;
+        }
+
+        /* If the source underran (e.g. paused mid-stream), re-kick. */
+        ALint sourceState = 0;
+        alGetSourcei(g_XaPlayer.alSource, AL_SOURCE_STATE, &sourceState);
+        if (sourceState != AL_PLAYING && g_XaPlayer.remainingSectors > 0) {
+            alSourcePlay(g_XaPlayer.alSource);
+        }
+
+        /* Detect end-of-playback: no more sectors AND source not playing.
+         * AL_INITIAL counts too — if the initial fill found zero matching
+         * sectors the source never started and would never reach AL_STOPPED. */
+        if (g_XaPlayer.remainingSectors != 0 || sourceState == AL_PLAYING)
+            return;
+#endif
+    }
+
+    /* PSX pacing: hold the finished signal until the vblank-watchdog
+     * moment (see s_xaPadEndMs). An explicit XaPlayer_Stop (skip / next
+     * line preempting) still signals immediately. Wrap-safe compare. */
+    if ((Sint32)(SDL_GetTicks() - s_xaPadEndMs) < 0) {
+        return;
+    }
+    SH_DBG("[XA] finished xaIdx=%u (drained) playedMs=%u", (unsigned)g_XaPlayer.xaIdx,
+           (unsigned)(SDL_GetTicks() - s_xaPlayStartMs));
+    if (UseSoftwareSink() && g_XaPlayer.xaIdx == XA_FILE_IDX) {
+        SsSetSerialAttr(0, 0, 0);
+    }
+    g_XaPlayer.isPlaying = 0;
+    Pc_Lip_Stop();
+    XaOverride_Free();
+    Xa_SignalPlaybackFinished();
+
+    /* A text-box file mixed into this line outlasted it: the rest plays on its own. */
+    {
+        unsigned char* pcm;
+        uint32_t       bytes;
+        int            rate, stereo;
+        if (XaSide_TakeRest(&pcm, &bytes, &rate, &stereo)) {
+            StartFilePcm(pcm, bytes, rate, stereo, 0);
+            SH_DBG("[XA] mixed file continues alone after xaIdx line ended");
         }
     }
 }
 
 /* True only while the voice is ACTUALLY producing audio — the true-drain
- * condition at XaPlayer_Update above (remainingSectors==0 && source not
- * playing), negated, but EXCLUDING the s_xaPadEndMs tail. isPlaying stays 1
- * through the pad window (the isPlaying=0 clear is behind the pad guard), so
- * during the ~490ms pad this returns 0 while Sd_AudioStreamingCheck() still
- * reports 1.
+ * condition at XaPlayer_Update above, negated, but EXCLUDING the
+ * s_xaPadEndMs tail. isPlaying stays 1 through the pad window (the
+ * isPlaying=0 clear is behind the pad guard), so during the ~490ms pad this
+ * returns 0 while Sd_AudioStreamingCheck() still reports 1.
  *
  * The subtitle page-advance gate (pcVoiceHold, map_msg_display.c) uses THIS
  * instead of the padded streaming flag: on PSX pages advanced on the authored
@@ -944,25 +878,35 @@ void XaPlayer_Update(void) {
  * authored pacing while still preventing PC's instant next-line SD_Call from
  * cutting a genuinely-still-playing voice (the PR#17 anti-overlap fix). The
  * pad itself stays intact for its other consumers (the map6_s04 step-43
- * inter-DMS barrier, BGM transitions). AL_PAUSED (console-freeze hold) counts
- * as still-draining. */
+ * inter-DMS barrier, BGM transitions). */
 int Xa_IsVoiceAudioDraining(void) {
-    ALint st;
-
     if (!g_XaPlayer.isPlaying) {
         return 0;
     }
     if (g_XaPlayer.remainingSectors > 0) {
         return 1;
     }
-    st = 0;
-    if (g_XaPlayer.alSource) {
-        alGetSourcei(g_XaPlayer.alSource, AL_SOURCE_STATE, &st);
+    if (UseSoftwareSink()) {
+        return !PsyX_AudioIsXaDrained();
     }
-    return (st == AL_PLAYING || st == AL_PAUSED);
+#if !defined(SH_NO_OPENAL)
+    {
+        ALint st = 0;
+        if (g_XaPlayer.alSource) {
+            alGetSourcei(g_XaPlayer.alSource, AL_SOURCE_STATE, &st);
+        }
+        return (st == AL_PLAYING || st == AL_PAUSED);
+    }
+#else
+    return 0;
+#endif
 }
 
+/* The seek model's clock stops with the voice, or a console freeze would use
+ * up the wait before a line while that line stood still. */
 void XaPlayer_SetPauseHold(int hold) {
+    Pc_XaSeek_SetPauseHold(hold);
+
     hold = hold ? 1 : 0;
     if (hold == s_xaPauseHold) {
         return;
@@ -971,8 +915,14 @@ void XaPlayer_SetPauseHold(int hold) {
 
     if (hold) {
         s_xaPauseStartMs = SDL_GetTicks();
-        if (g_XaPlayer.isPlaying && g_XaPlayer.alSource) {
-            alSourcePause(g_XaPlayer.alSource);
+        if (UseSoftwareSink()) {
+            PsyX_AudioSetXaPaused(1);
+        } else {
+#if !defined(SH_NO_OPENAL)
+            if (g_XaPlayer.isPlaying && g_XaPlayer.alSource) {
+                alSourcePause(g_XaPlayer.alSource);
+            }
+#endif
         }
         Pc_Lip_Hold(1);
     } else {
@@ -985,42 +935,110 @@ void XaPlayer_SetPauseHold(int hold) {
         s_xaPlayStartMs += heldMs;
         s_xaPrevFireMs  += heldMs;
         if (s_xaSeekEndMs != 0) s_xaSeekEndMs += heldMs;
-        Pc_Lip_Hold(0);
-        if (g_XaPlayer.isPlaying && g_XaPlayer.alSource) {
-            ALint st = 0;
-            alGetSourcei(g_XaPlayer.alSource, AL_SOURCE_STATE, &st);
-            if (st == AL_PAUSED) {
-                alSourcePlay(g_XaPlayer.alSource);
+        if (UseSoftwareSink()) {
+            PsyX_AudioSetXaPaused(0);
+            Pc_Lip_Hold(0);
+        } else {
+            Pc_Lip_Hold(0);
+#if !defined(SH_NO_OPENAL)
+            if (g_XaPlayer.isPlaying && g_XaPlayer.alSource) {
+                ALint st = 0;
+                alGetSourcei(g_XaPlayer.alSource, AL_SOURCE_STATE, &st);
+                if (st == AL_PAUSED) {
+                    alSourcePlay(g_XaPlayer.alSource);
+                }
             }
+#endif
         }
     }
 }
 
 void XaPlayer_SetVolume(int16_t volLeft, int16_t volRight) {
+    if (UseSoftwareSink()) {
+        if (volLeft < 0) volLeft = 0;
+        if (volLeft > 127) volLeft = 127;
+        if (volRight < 0) volRight = 0;
+        if (volRight > 127) volRight = 127;
+        SpuSetCommonCDVolume((short)(volLeft << 8), (short)(volRight << 8));
+        return;
+    }
+#if !defined(SH_NO_OPENAL)
     if (!g_XaPlayer.alSource) {
         return;
     }
-
-    /* Match PSX scaling: (vol * globalVolumeXa_E) >> 7 then map 0..127 to 0..1 OpenAL gain.
-     * Per Sd_SetVolXa in sd_call.c. Without globalVolumeXa_E here we approximate
-     * by treating the input vol as the already-scaled value. Divide by 127 to
-     * normalize, NOT by 84 which overdrove voices well past max gain. */
-    int vol = (volLeft + volRight) / 2;
-    if (vol < 0) vol = 0;
-    float gain = (float)vol / 127.0f;
-    if (gain > 1.0f) gain = 1.0f;
-    s_XaGameGain = gain;
-    alSourcef(g_XaPlayer.alSource, AL_GAIN, gain * g_PcXaVolume);
-
+    /* Match PSX scaling: (vol * globalVolumeXa_E) >> 7 then map 0..127 to 0..1
+     * OpenAL gain. Per Sd_SetVolXa in sd_call.c. Divide by 127 to normalize,
+     * NOT by 84 which overdrove voices well past max gain. */
+    {
+        int vol = (volLeft + volRight) / 2;
+        if (vol < 0) vol = 0;
+        float gain = (float)vol / 127.0f;
+        if (gain > 1.0f) gain = 1.0f;
+        s_XaGameGain = gain;
+        alSourcef(g_XaPlayer.alSource, AL_GAIN, gain * g_PcXaVolume);
+    }
+#endif
 }
 
-/* Set the master XA volume [0,1] and re-apply it to the live source so an
+/* Set the master XA volume [0,1] and re-apply it to the live sink so an
  * in-game options-menu / console change is audible immediately. */
 void XaPlayer_SetMasterVolume(float v) {
     if (v < 0.0f) v = 0.0f;
     if (v > 1.0f) v = 1.0f;
     g_PcXaVolume = v;
-    if (g_XaPlayer.alSource) {
-        alSourcef(g_XaPlayer.alSource, AL_GAIN, s_XaGameGain * g_PcXaVolume);
+    if (UseSoftwareSink()) {
+        PsyX_AudioSetXaMasterGain((double)v);
+    } else {
+#if !defined(SH_NO_OPENAL)
+        if (g_XaPlayer.alSource) {
+            alSourcef(g_XaPlayer.alSource, AL_GAIN, s_XaGameGain * g_PcXaVolume);
+        }
+#endif
+    }
+}
+
+int XaPlayer_PlayFile(const char* path)
+{
+    unsigned char* pcm;
+    uint32_t       bytes, wavMs;
+    int            rate = 0, stereo = 0;
+    FILE*          probe;
+
+    if (!g_PcConfig.allowLooseFiles) return 0;
+    /* Existence check before Stop: a missing file must not cut a pad tail. */
+    probe = fopen(path, "rb");
+    if (!probe) return 0;
+    fclose(probe);
+
+    /* A disc line still producing audio keeps playing (the box can sit over
+     * the tail of a longer stream) and the file is mixed into it; its pad
+     * tail (audio drained, finish signal pending) may be cut instead. */
+    if (g_XaPlayer.isPlaying && g_XaPlayer.xaIdx != XA_FILE_IDX && Xa_IsVoiceAudioDraining()) {
+        return XaSide_Start(path, g_XaPlayer.sampleRate, g_XaPlayer.isStereo);
+    }
+
+    if (g_XaPlayer.isPlaying) {
+        XaPlayer_Stop();
+    }
+    if (!XaWav_Load(path, &pcm, &bytes, &rate, &stereo)) return 0;
+    wavMs = StartFilePcm(pcm, bytes, rate, stereo, 1);
+    SH_DBG("[XA] file %s %s %dHz %ums", path, stereo ? "stereo" : "mono", rate, wavMs);
+    return 1;
+}
+
+int XaPlayer_FileAudible(void)
+{
+    if (XaSide_Active()) return 1;
+    return g_XaPlayer.xaIdx == XA_FILE_IDX && Xa_IsVoiceAudioDraining();
+}
+
+void XaPlayer_StopFile(void)
+{
+    XaSide_Stop();
+    if (g_XaPlayer.isPlaying && g_XaPlayer.xaIdx == XA_FILE_IDX) {
+        if (UseSoftwareSink()) {
+            SsSetSerialAttr(0, 0, 0);
+        }
+        XaPlayer_Stop();
     }
 }
