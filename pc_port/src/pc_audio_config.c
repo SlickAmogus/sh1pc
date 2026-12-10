@@ -13,7 +13,7 @@
  * error was what made voices tinny on this path and it is the only reason
  * legacy was still the default. `spu_renderer = legacy` restores it. */
 PcAudioConfig g_PcAudioConfig = {
-    PC_SPU_RENDERER_AUTHENTIC, 0, 0, 0, 0, 1, 0, 0, 0, 0
+    PC_SPU_RENDERER_AUTHENTIC, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0.5f, 0.25f
 };
 
 static char* Trim(char* text)
@@ -100,6 +100,20 @@ void PcAudioConfig_Load(const char* path)
         {
             g_PcAudioConfig.spatial        = atoi(value) != 0;
             g_PcAudioConfig.spatialUserSet = 1;
+        }
+        else if (strcmp(key, "spatial_lfe") == 0)
+        {
+            float v = (float)atof(value);
+            if (v < 0.0f) v = 0.0f;
+            if (v > 1.0f) v = 1.0f;
+            g_PcAudioConfig.spatialLfe = v;
+        }
+        else if (strcmp(key, "spatial_reverb_front") == 0)
+        {
+            float v = (float)atof(value);
+            if (v < 0.0f) v = 0.0f;
+            if (v > 1.0f) v = 1.0f;
+            g_PcAudioConfig.spatialReverbFront = v;
         }
         else if (strcmp(key, "audio_bit_perfect") == 0)
             g_PcAudioConfig.bitPerfect = atoi(value) != 0;
