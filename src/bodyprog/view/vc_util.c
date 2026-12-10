@@ -380,14 +380,67 @@ void vcSetRefPosAndCamPosAngByPad(VECTOR3* ref_pos, s_SysWork* sys_p) // 0x80040
 }
 
 #ifdef SH_PC_PORT
-/** Camera-relative emitter azimuth side-channel (PSX Q12 angle: 0 = dead
- * ahead, positive = right, +/-2048 = behind). The PSX pipeline collapses the
- * emitter direction to an L/R balance below, discarding front/back; the PC
- * HAL can place voices on a full surround circle, so the pre-collapse angle
- * is latched here for the Sd_* call this balance feeds. Armed ONLY here;
- * claimed (and cleared) in sd_call.c. */
-s32 g_Pc_SfxAzimuth      = 0;
-s32 g_Pc_SfxAzimuthValid = 0;
+/** Camera-relative emitter 3D bearing side-channel (PSX Q12 angles: azimuth
+ * 0 = dead ahead, positive = right, +/-2048 = behind; elevation 0 = horizon,
+ * positive = above, +/-1024 = +/-90 deg). The PSX pipeline collapses the
+ * emitter direction to an L/R balance below, discarding front/back and
+ * elevation; the PC HAL can place voices on a full 3D sphere, so the
+ * pre-collapse (azimuth, elevation) and world position are latched here for
+ * the Sd_* call this balance feeds. Armed ONLY here; claimed (and cleared)
+ * in sd_call.c. */
+s32     g_Pc_SfxAzimuth      = 0;
+s32     g_Pc_SfxElevation    = 0;
+VECTOR3 g_Pc_SfxWorldPos     = { 0, 0, 0 };
+s32     g_Pc_SfxAzimuthValid = 0;
+
+int Pc_Audio_ProjectBearing(const VECTOR3* soundPos, s32* outAzQ12, s32* outElQ12)
+{
+    VECTOR3        camPos;
+    VECTOR         offset;
+    VECTOR         dir;
+    MATRIX         viewMat;
+    GsCOORDINATE2* viewCoord;
+    s32            right;
+    s32            down;
+    s32            fwd;
+    s32            horiz;
+
+    if (!soundPos || g_GameWork.config.soundType)
+    {
+        return 0;
+    }
+
+    viewCoord = vwGetViewCoord();
+    if (!viewCoord)
+    {
+        return 0;
+    }
+
+    vwGetViewPosition(&camPos);
+    offset.vx = Q12_TO_Q6(soundPos->vx - camPos.vx);
+    offset.vy = Q12_TO_Q6(soundPos->vy - camPos.vy);
+    offset.vz = Q12_TO_Q6(soundPos->vz - camPos.vz);
+    if (offset.vx == 0 && offset.vy == 0 && offset.vz == 0)
+    {
+        return 0;
+    }
+
+    VectorNormal(&offset, &dir);
+    Vw_CoordHierarchyMatrixCompute(viewCoord, &viewMat);
+
+    right = Math_MultiplyMatrix(viewMat, dir);
+    down  = (s32)(((viewMat.m[0][1] * dir.vx) +
+                   (viewMat.m[1][1] * dir.vy) +
+                   (viewMat.m[2][1] * dir.vz)) >> 17);
+    fwd   = (s32)(((viewMat.m[0][2] * dir.vx) +
+                   (viewMat.m[1][2] * dir.vy) +
+                   (viewMat.m[2][2] * dir.vz)) >> 17);
+    horiz = SquareRoot0((right * right) + (fwd * fwd));
+
+    if (outAzQ12) *outAzQ12 = ratan2(right, fwd);
+    if (outElQ12) *outElQ12 = ratan2(-down, horiz);
+    return 1;
+}
 #endif
 
 s8 Vc_StereoBalanceGet(const VECTOR3* soundPos) // 0x80040A64
@@ -419,13 +472,20 @@ s8 Vc_StereoBalanceGet(const VECTOR3* soundPos) // 0x80040A64
 
 #ifdef SH_PC_PORT
     {
-        /* Forward dot = view-matrix column 2 (camera +Z), same transposed
-         * indexing and shift as Math_MultiplyMatrix's column-0 lateral dot. */
-        s32 fwd = (s32)(((viewMat.m[0][2] * dir.vx) +
-                         (viewMat.m[1][2] * dir.vy) +
-                         (viewMat.m[2][2] * dir.vz)) >> 17);
+        /* Camera-space axes in viewMat columns (same transposed indexing and >>17
+         * shift as Math_MultiplyMatrix's column-0 lateral dot): col 1 = down
+         * (PSX +Y is down, matching vwVectorToAngle), col 2 = forward (+Z). */
+        s32 down  = (s32)(((viewMat.m[0][1] * dir.vx) +
+                           (viewMat.m[1][1] * dir.vy) +
+                           (viewMat.m[2][1] * dir.vz)) >> 17);
+        s32 fwd   = (s32)(((viewMat.m[0][2] * dir.vx) +
+                           (viewMat.m[1][2] * dir.vy) +
+                           (viewMat.m[2][2] * dir.vz)) >> 17);
+        s32 horiz = SquareRoot0((dot * dot) + (fwd * fwd));
 
         g_Pc_SfxAzimuth      = ratan2(dot, fwd);
+        g_Pc_SfxElevation    = ratan2(-down, horiz);
+        g_Pc_SfxWorldPos     = *soundPos;
         g_Pc_SfxAzimuthValid = 1;
     }
 #endif
