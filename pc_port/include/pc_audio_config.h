@@ -2,6 +2,10 @@
 #ifndef PC_AUDIO_CONFIG_H
 #define PC_AUDIO_CONFIG_H
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 enum
 {
     PC_SPU_RENDERER_LEGACY = 0,
@@ -41,5 +45,9 @@ extern PcAudioConfig g_PcAudioConfig;
 
 void PcAudioConfig_Load(const char* path);
 int PcAudioConfig_UsesSoftwareSpu(void);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif
