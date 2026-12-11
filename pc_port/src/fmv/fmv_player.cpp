@@ -931,6 +931,27 @@ static void FmvSpuAudio_Push(const void* buf, int bytes, SDL_AudioFormat fmt,
     thread_local std::vector<int16_t> s_spuScratch;
     s_spuScratch.resize((size_t)frames * (size_t)outCh);
 
+    /* Normalize 3+ channel downmix weights so full-scale in-phase channels
+     * (e.g. 5.1 FL+C+RL = 0.7+0.5+0.5 = 1.7) cannot clip before clamping. */
+    float invWeightL = 1.0f;
+    float invWeightR = 1.0f;
+    if (channels > 2)
+    {
+        float wL = 0.0f;
+        float wR = 0.0f;
+        for (int c = 0; c < channels; ++c)
+        {
+            if (c == 0) wL += 0.7f;
+            else if (c == 1) wR += 0.7f;
+            else if (c == 2) { wL += 0.5f; wR += 0.5f; }
+            else if (c == 3) { /* LFE omitted */ }
+            else if ((c & 1) == 0) wL += 0.5f;
+            else wR += 0.5f;
+        }
+        if (wL > 1.0f) invWeightL = 1.0f / wL;
+        if (wR > 1.0f) invWeightR = 1.0f / wR;
+    }
+
     for (int f = 0; f < frames; ++f)
     {
         float chL = 0.0f;
@@ -971,8 +992,8 @@ static void FmvSpuAudio_Push(const void* buf, int bytes, SDL_AudioFormat fmt,
         }
         else
         {
-            s_spuScratch[(size_t)f * 2u + 0u] = FmvClampS16((int32_t)chL);
-            s_spuScratch[(size_t)f * 2u + 1u] = FmvClampS16((int32_t)chR);
+            s_spuScratch[(size_t)f * 2u + 0u] = FmvClampS16((int32_t)(chL * invWeightL));
+            s_spuScratch[(size_t)f * 2u + 1u] = FmvClampS16((int32_t)(chR * invWeightR));
         }
     }
 
