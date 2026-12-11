@@ -1002,13 +1002,8 @@ int XaPlayer_PlayFile(const char* path)
     unsigned char* pcm;
     uint32_t       bytes, wavMs;
     int            rate = 0, stereo = 0;
-    FILE*          probe;
 
     if (!g_PcConfig.allowLooseFiles) return 0;
-    /* Existence check before Stop: a missing file must not cut a pad tail. */
-    probe = fopen(path, "rb");
-    if (!probe) return 0;
-    fclose(probe);
 
     /* A disc line still producing audio keeps playing (the box can sit over
      * the tail of a longer stream) and the file is mixed into it; its pad
@@ -1017,10 +1012,13 @@ int XaPlayer_PlayFile(const char* path)
         return XaSide_Start(path, g_XaPlayer.sampleRate, g_XaPlayer.isStereo);
     }
 
+    /* Load and decode the WAV BEFORE stopping any active voice/pad tail so a
+     * missing or corrupt file never cuts off ongoing playback. */
+    if (!XaWav_Load(path, &pcm, &bytes, &rate, &stereo)) return 0;
+
     if (g_XaPlayer.isPlaying) {
         XaPlayer_Stop();
     }
-    if (!XaWav_Load(path, &pcm, &bytes, &rate, &stereo)) return 0;
     wavMs = StartFilePcm(pcm, bytes, rate, stereo, 1);
     SH_DBG("[XA] file %s %s %dHz %ums", path, stereo ? "stereo" : "mono", rate, wavMs);
     return 1;
