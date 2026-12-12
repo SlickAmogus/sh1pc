@@ -105,10 +105,6 @@ void PcAudioConfig_Load(const char* path)
             g_PcAudioConfig.bitPerfect = atoi(value) != 0;
     }
     fclose(file);
-
-    if (PcAudioConfig_UsesSoftwareSpu() && g_PcAudioConfig.rate == 0)
-        g_PcAudioConfig.rate =
-            g_PcAudioConfig.renderer == PC_SPU_RENDERER_AUTHENTIC ? 44100 : 176400;
 }
 
 int PcAudioConfig_UsesSoftwareSpu(void)
