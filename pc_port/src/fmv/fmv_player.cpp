@@ -735,6 +735,7 @@ typedef struct {
     int               sampleRate;
     int               isStereo;
     int               isOpen;
+    int               openFailed;
     int32_t           lastSamples[2][2]; /* [channel][prev0=newer, prev1=older] */
     int               sectorsDecoded;
     int               holdPaused;        /* device stays paused until the first frame is shown */
@@ -904,6 +905,53 @@ static void FmvSpuAudio_End(void)
     SsSetSerialAttr(0, 0, 0);
 }
 
+static void FmvDownmixWeights(int channels, int c, float* outL, float* outR)
+{
+    if (c == 0)
+    {
+        *outL = 0.7f;
+        *outR = 0.0f;
+    }
+    else if (c == 1)
+    {
+        *outL = 0.0f;
+        *outR = 0.7f;
+    }
+    else if (channels == 4)
+    {
+        /* Quad layout (FL, FR, BL, BR): no center or LFE channel. */
+        *outL = (c == 2) ? 0.5f : 0.0f;
+        *outR = (c == 3) ? 0.5f : 0.0f;
+    }
+    else if (c == 2)
+    {
+        *outL = 0.5f;
+        *outR = 0.5f;
+    }
+    else if (channels == 5)
+    {
+        /* 5.0 layout (FL, FR, C, BL, BR): no LFE channel. */
+        *outL = (c == 3) ? 0.5f : 0.0f;
+        *outR = (c == 4) ? 0.5f : 0.0f;
+    }
+    else if (c == 3)
+    {
+        /* 5.1+ layouts place LFE at index 3; omit so bass boosts cannot clip the stereo mix. */
+        *outL = 0.0f;
+        *outR = 0.0f;
+    }
+    else if ((c & 1) == 0)
+    {
+        *outL = 0.5f;
+        *outR = 0.0f;
+    }
+    else
+    {
+        *outL = 0.0f;
+        *outR = 0.5f;
+    }
+}
+
 static void FmvSpuAudio_Push(const void* buf, int bytes, SDL_AudioFormat fmt,
                              int sampleRate, int channels)
 {
@@ -941,12 +989,10 @@ static void FmvSpuAudio_Push(const void* buf, int bytes, SDL_AudioFormat fmt,
         float wR = 0.0f;
         for (int c = 0; c < channels; ++c)
         {
-            if (c == 0) wL += 0.7f;
-            else if (c == 1) wR += 0.7f;
-            else if (c == 2) { wL += 0.5f; wR += 0.5f; }
-            else if (c == 3) { /* LFE omitted */ }
-            else if ((c & 1) == 0) wL += 0.5f;
-            else wR += 0.5f;
+            float cL = 0.0f, cR = 0.0f;
+            FmvDownmixWeights(channels, c, &cL, &cR);
+            wL += cL;
+            wR += cR;
         }
         if (wL > 1.0f) invWeightL = 1.0f / wL;
         if (wR > 1.0f) invWeightR = 1.0f / wR;
@@ -977,13 +1023,10 @@ static void FmvSpuAudio_Push(const void* buf, int bytes, SDL_AudioFormat fmt,
             }
             else
             {
-                /* Simple downmix for 3+ channel modded FMVs: FL/RL -> L, FR/RR -> R, C -> both. */
-                if (c == 0) chL += s * 0.7f;
-                else if (c == 1) chR += s * 0.7f;
-                else if (c == 2) { chL += s * 0.5f; chR += s * 0.5f; }
-                else if (c == 3) { /* skip LFE to avoid clipping downmix */ }
-                else if ((c & 1) == 0) chL += s * 0.5f;
-                else chR += s * 0.5f;
+                float cL = 0.0f, cR = 0.0f;
+                FmvDownmixWeights(channels, c, &cL, &cR);
+                chL += s * cL;
+                chR += s * cR;
             }
         }
         if (outCh == 1)
@@ -1011,6 +1054,8 @@ static void FmvAudio_OnSector(const uint8_t* sector, void* user)
     FmvAudioState* st = (FmvAudioState*)user;
 
     if (!st->isOpen) {
+        if (st->openFailed)
+            return;
         uint8_t coding     = sector[3];
         int     isStereo   = coding & 1;
         int     srCode     = (coding >> 2) & 3;
@@ -1053,8 +1098,10 @@ static void FmvAudio_OnSector(const uint8_t* sector, void* user)
             printf("[FMV] XA audio routed via software SPU: %d Hz %s (coding=0x%02X)\n",
                    sampleRate, isStereo ? "stereo" : "mono", coding);
         }
-        if (!st->isOpen)
+        if (!st->isOpen) {
+            st->openFailed = 1;
             return;
+        }
     }
 
     if (st->dev == 0 && !st->useSpu) return;
