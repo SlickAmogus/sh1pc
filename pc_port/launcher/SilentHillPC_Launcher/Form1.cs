@@ -1296,10 +1296,12 @@ public partial class Form1 : Form
                 resolutions.Add((m.width, m.height));
         }
         /* PSX-native and its doubles, which no monitor reports as a display mode
-         * but which people ask for by name. Harmless in exclusive fullscreen --
-         * SDL_GetClosestDisplayMode picks the nearest real mode -- and exact in
-         * windowed. Added only if the driver did not already list them. */
-        foreach (var r in new[] { (320, 240), (640, 480), (960, 720) })
+         * but which people ask for by name, plus 16:9 at the same 240 and 480
+         * lines for a low-resolution look without the 4:3 frame. Harmless in
+         * exclusive fullscreen -- SDL_GetClosestDisplayMode picks the nearest
+         * real mode -- and exact in windowed. Added only if the driver did not
+         * already list them. */
+        foreach (var r in new[] { (320, 240), (426, 240), (640, 480), (854, 480), (960, 720) })
         {
             if (seen.Add($"{r.Item1}x{r.Item2}"))
                 resolutions.Add((r.Item1, r.Item2));
