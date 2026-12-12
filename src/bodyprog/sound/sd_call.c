@@ -49,10 +49,8 @@ extern void    PsyX_SPUAL_ClearNextKeyOnAzimuth(void);
 extern void    PsyX_SPUAL_SetVoiceAzimuth(int voiceIdx, int azimuthQ12);
 extern void    PsyX_SPUAL_SetVoiceBearing(int voiceIdx, int azimuthQ12, int elevationQ12);
 
-/* World-space emitter tracker for active positional voices: re-projects each
- * voice's world position against the live camera every frame so one-shot SFX
- * stay locked to the room across fixed-camera cuts and quick-turns. Verified
- * against each voice's SPU start address so reused BGM voices are never touched. */
+/* One-shot SFX otherwise keep their key-on bearing across fixed-camera cuts and
+ * quick-turns; startAddr guards against touching a voice later reused by BGM. */
 typedef struct
 {
     u8      active;

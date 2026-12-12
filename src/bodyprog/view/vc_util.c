@@ -393,6 +393,24 @@ s32     g_Pc_SfxElevation    = 0;
 VECTOR3 g_Pc_SfxWorldPos     = { 0, 0, 0 };
 s32     g_Pc_SfxAzimuthValid = 0;
 
+static void Pc_Audio_BearingFromView(const MATRIX* viewMat, const VECTOR* dir, s32 right,
+                                     s32* outAzQ12, s32* outElQ12)
+{
+    /* Camera-space axes in viewMat columns (same transposed indexing and >>17
+     * shift as Math_MultiplyMatrix's column-0 lateral dot): col 1 = down
+     * (PSX +Y is down, matching vwVectorToAngle), col 2 = forward (+Z). */
+    s32 down  = (s32)(((viewMat->m[0][1] * dir->vx) +
+                       (viewMat->m[1][1] * dir->vy) +
+                       (viewMat->m[2][1] * dir->vz)) >> 17);
+    s32 fwd   = (s32)(((viewMat->m[0][2] * dir->vx) +
+                       (viewMat->m[1][2] * dir->vy) +
+                       (viewMat->m[2][2] * dir->vz)) >> 17);
+    s32 horiz = SquareRoot0((right * right) + (fwd * fwd));
+
+    if (outAzQ12) *outAzQ12 = ratan2(right, fwd);
+    if (outElQ12) *outElQ12 = ratan2(-down, horiz);
+}
+
 int Pc_Audio_ProjectBearing(const VECTOR3* soundPos, s32* outAzQ12, s32* outElQ12)
 {
     VECTOR3        camPos;
@@ -401,9 +419,6 @@ int Pc_Audio_ProjectBearing(const VECTOR3* soundPos, s32* outAzQ12, s32* outElQ1
     MATRIX         viewMat;
     GsCOORDINATE2* viewCoord;
     s32            right;
-    s32            down;
-    s32            fwd;
-    s32            horiz;
 
     if (!soundPos || g_GameWork.config.soundType)
     {
@@ -427,18 +442,8 @@ int Pc_Audio_ProjectBearing(const VECTOR3* soundPos, s32* outAzQ12, s32* outElQ1
 
     VectorNormal(&offset, &dir);
     Vw_CoordHierarchyMatrixCompute(viewCoord, &viewMat);
-
     right = Math_MultiplyMatrix(viewMat, dir);
-    down  = (s32)(((viewMat.m[0][1] * dir.vx) +
-                   (viewMat.m[1][1] * dir.vy) +
-                   (viewMat.m[2][1] * dir.vz)) >> 17);
-    fwd   = (s32)(((viewMat.m[0][2] * dir.vx) +
-                   (viewMat.m[1][2] * dir.vy) +
-                   (viewMat.m[2][2] * dir.vz)) >> 17);
-    horiz = SquareRoot0((right * right) + (fwd * fwd));
-
-    if (outAzQ12) *outAzQ12 = ratan2(right, fwd);
-    if (outElQ12) *outElQ12 = ratan2(-down, horiz);
+    Pc_Audio_BearingFromView(&viewMat, &dir, right, outAzQ12, outElQ12);
     return 1;
 }
 #endif
@@ -455,6 +460,9 @@ s8 Vc_StereoBalanceGet(const VECTOR3* soundPos) // 0x80040A64
     // If monoural sound type, default to balance of 0.
     if (g_GameWork.config.soundType)
     {
+#ifdef SH_PC_PORT
+        g_Pc_SfxAzimuthValid = 0;
+#endif
         return 0;
     }
 
@@ -471,23 +479,9 @@ s8 Vc_StereoBalanceGet(const VECTOR3* soundPos) // 0x80040A64
     balance = CLAMP(dot, -127, 127);
 
 #ifdef SH_PC_PORT
-    {
-        /* Camera-space axes in viewMat columns (same transposed indexing and >>17
-         * shift as Math_MultiplyMatrix's column-0 lateral dot): col 1 = down
-         * (PSX +Y is down, matching vwVectorToAngle), col 2 = forward (+Z). */
-        s32 down  = (s32)(((viewMat.m[0][1] * dir.vx) +
-                           (viewMat.m[1][1] * dir.vy) +
-                           (viewMat.m[2][1] * dir.vz)) >> 17);
-        s32 fwd   = (s32)(((viewMat.m[0][2] * dir.vx) +
-                           (viewMat.m[1][2] * dir.vy) +
-                           (viewMat.m[2][2] * dir.vz)) >> 17);
-        s32 horiz = SquareRoot0((dot * dot) + (fwd * fwd));
-
-        g_Pc_SfxAzimuth      = ratan2(dot, fwd);
-        g_Pc_SfxElevation    = ratan2(-down, horiz);
-        g_Pc_SfxWorldPos     = *soundPos;
-        g_Pc_SfxAzimuthValid = 1;
-    }
+    Pc_Audio_BearingFromView(&viewMat, &dir, dot, &g_Pc_SfxAzimuth, &g_Pc_SfxElevation);
+    g_Pc_SfxWorldPos     = *soundPos;
+    g_Pc_SfxAzimuthValid = 1;
 #endif
 
     return balance;
