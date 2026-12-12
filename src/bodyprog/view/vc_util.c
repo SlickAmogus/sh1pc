@@ -380,14 +380,74 @@ void vcSetRefPosAndCamPosAngByPad(VECTOR3* ref_pos, s_SysWork* sys_p) // 0x80040
 }
 
 #ifdef SH_PC_PORT
-/** Camera-relative emitter azimuth side-channel (PSX Q12 angle: 0 = dead
- * ahead, positive = right, +/-2048 = behind). The PSX pipeline collapses the
- * emitter direction to an L/R balance below, discarding front/back; the PC
- * HAL can place voices on a full surround circle, so the pre-collapse angle
- * is latched here for the Sd_* call this balance feeds. Armed ONLY here;
- * claimed (and cleared) in sd_call.c. */
-s32 g_Pc_SfxAzimuth      = 0;
-s32 g_Pc_SfxAzimuthValid = 0;
+/** Camera-relative emitter 3D bearing side-channel (PSX Q12 angles: azimuth
+ * 0 = dead ahead, positive = right, +/-2048 = behind; elevation 0 = horizon,
+ * positive = above, +/-1024 = +/-90 deg). The PSX pipeline collapses the
+ * emitter direction to an L/R balance below, discarding front/back and
+ * elevation; the PC HAL can place voices on a full 3D sphere, so the
+ * pre-collapse (azimuth, elevation) and world position are latched here for
+ * the Sd_* call this balance feeds. Armed ONLY here; claimed (and cleared)
+ * in sd_call.c. */
+s32     g_Pc_SfxAzimuth      = 0;
+s32     g_Pc_SfxElevation    = 0;
+VECTOR3 g_Pc_SfxWorldPos     = { 0, 0, 0 };
+s32     g_Pc_SfxAzimuthValid = 0;
+
+static void Pc_Audio_BearingFromView(const MATRIX* viewMat, const VECTOR* dir,
+                                     s32* outAzQ12, s32* outElQ12)
+{
+    /* View matrix columns are camera-space axes in Q12 (col 0 = right, col 1 =
+     * down per PSX +Y-down convention, col 2 = forward); keep Q12 (>> 12)
+     * rather than Math_MultiplyMatrix's >> 17 so ratan2 retains full angular
+     * precision. */
+    s32 right = (s32)(((viewMat->m[0][0] * dir->vx) +
+                       (viewMat->m[1][0] * dir->vy) +
+                       (viewMat->m[2][0] * dir->vz)) >> 12);
+    s32 down  = (s32)(((viewMat->m[0][1] * dir->vx) +
+                       (viewMat->m[1][1] * dir->vy) +
+                       (viewMat->m[2][1] * dir->vz)) >> 12);
+    s32 fwd   = (s32)(((viewMat->m[0][2] * dir->vx) +
+                       (viewMat->m[1][2] * dir->vy) +
+                       (viewMat->m[2][2] * dir->vz)) >> 12);
+    s32 horiz = SquareRoot0((right * right) + (fwd * fwd));
+
+    if (outAzQ12) *outAzQ12 = ratan2(right, fwd);
+    if (outElQ12) *outElQ12 = ratan2(-down, horiz);
+}
+
+int Pc_Audio_ProjectBearing(const VECTOR3* soundPos, s32* outAzQ12, s32* outElQ12)
+{
+    VECTOR3        camPos;
+    VECTOR         offset;
+    VECTOR         dir;
+    MATRIX         viewMat;
+    GsCOORDINATE2* viewCoord;
+
+    if (!soundPos || g_GameWork.config.soundType)
+    {
+        return 0;
+    }
+
+    viewCoord = vwGetViewCoord();
+    if (!viewCoord)
+    {
+        return 0;
+    }
+
+    vwGetViewPosition(&camPos);
+    offset.vx = Q12_TO_Q6(soundPos->vx - camPos.vx);
+    offset.vy = Q12_TO_Q6(soundPos->vy - camPos.vy);
+    offset.vz = Q12_TO_Q6(soundPos->vz - camPos.vz);
+    if (offset.vx == 0 && offset.vy == 0 && offset.vz == 0)
+    {
+        return 0;
+    }
+
+    VectorNormal(&offset, &dir);
+    Vw_CoordHierarchyMatrixCompute(viewCoord, &viewMat);
+    Pc_Audio_BearingFromView(&viewMat, &dir, outAzQ12, outElQ12);
+    return 1;
+}
 #endif
 
 s8 Vc_StereoBalanceGet(const VECTOR3* soundPos) // 0x80040A64
@@ -402,6 +462,9 @@ s8 Vc_StereoBalanceGet(const VECTOR3* soundPos) // 0x80040A64
     // If monoural sound type, default to balance of 0.
     if (g_GameWork.config.soundType)
     {
+#ifdef SH_PC_PORT
+        g_Pc_SfxAzimuthValid = 0;
+#endif
         return 0;
     }
 
@@ -418,16 +481,9 @@ s8 Vc_StereoBalanceGet(const VECTOR3* soundPos) // 0x80040A64
     balance = CLAMP(dot, -127, 127);
 
 #ifdef SH_PC_PORT
-    {
-        /* Forward dot = view-matrix column 2 (camera +Z), same transposed
-         * indexing and shift as Math_MultiplyMatrix's column-0 lateral dot. */
-        s32 fwd = (s32)(((viewMat.m[0][2] * dir.vx) +
-                         (viewMat.m[1][2] * dir.vy) +
-                         (viewMat.m[2][2] * dir.vz)) >> 17);
-
-        g_Pc_SfxAzimuth      = ratan2(dot, fwd);
-        g_Pc_SfxAzimuthValid = 1;
-    }
+    Pc_Audio_BearingFromView(&viewMat, &dir, &g_Pc_SfxAzimuth, &g_Pc_SfxElevation);
+    g_Pc_SfxWorldPos     = *soundPos;
+    g_Pc_SfxAzimuthValid = 1;
 #endif
 
     return balance;

@@ -2,6 +2,10 @@
 #ifndef PC_AUDIO_CONFIG_H
 #define PC_AUDIO_CONFIG_H
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 enum
 {
     PC_SPU_RENDERER_LEGACY = 0,
@@ -30,11 +34,20 @@ typedef struct
      * setting so audio_spatial = 0 can still force the plain stereo sink. */
     int spatial;
     int spatialUserSet;
+    /* Optional spatial mix tuning (0.0..1.0):
+     *   spatialLfe         - 80 Hz Butterworth subwoofer send on 5.1/7.1 (default 0.5; 0 = off)
+     *   spatialReverbFront - diffuse front/side reverb envelopment blend (default 0.25; 0 = rear-only) */
+    float spatialLfe;
+    float spatialReverbFront;
 } PcAudioConfig;
 
 extern PcAudioConfig g_PcAudioConfig;
 
 void PcAudioConfig_Load(const char* path);
 int PcAudioConfig_UsesSoftwareSpu(void);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

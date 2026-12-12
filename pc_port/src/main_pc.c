@@ -1447,6 +1447,7 @@ int main(int argc, char* argv[])
              * being downmixed to stereo, so surround layouts finally get the
              * accurate reverb. Ignored by the legacy backend. */
             extern void PsyX_SPUAL_ConfigureSpatial(int enable, int speakers);
+            extern void PsyX_SPUAL_ConfigureSpatialTuning(float lfeGain, float reverbFront);
             /* audio_output 2..5 = quad, 5.1, 7.1, hrtf. Asking for any of those
              * on the software SPU used to do nothing at all: without spatial the
              * renderer falls through to the plain stereo sink and the layout is
@@ -1465,11 +1466,14 @@ int main(int argc, char* argv[])
             PsyX_SPUAL_ConfigureSpatial(
                 (PcAudioConfig_UsesSoftwareSpu() && g_PcAudioConfig.spatial) ? 1 : 0,
                 g_PcConfig.audioOutput);
+            PsyX_SPUAL_ConfigureSpatialTuning(
+                g_PcAudioConfig.spatialLfe, g_PcAudioConfig.spatialReverbFront);
         }
         if (PcAudioConfig_UsesSoftwareSpu()) {
-            SH_LOG("Software SPU output: renderer=%d backend=%d mode=%d rate=%d bit-perfect=%d spatial=%d",
+            SH_LOG("Software SPU output: renderer=%d backend=%d mode=%d rate=%d bit-perfect=%d spatial=%d (lfe=%.2f rev_front=%.2f)",
                    g_PcAudioConfig.renderer, g_PcAudioConfig.backend, g_PcAudioConfig.mode,
-                   g_PcAudioConfig.rate, g_PcAudioConfig.bitPerfect, g_PcAudioConfig.spatial);
+                   g_PcAudioConfig.rate, g_PcAudioConfig.bitPerfect, g_PcAudioConfig.spatial,
+                   g_PcAudioConfig.spatialLfe, g_PcAudioConfig.spatialReverbFront);
         } else {
             extern void PsyX_SPUAL_SetAdsrEnabled(int on);
             extern void PsyX_SPUAL_SetReverbDepthScale(float scale);

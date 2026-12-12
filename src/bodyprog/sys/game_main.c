@@ -2862,6 +2862,10 @@ void MainLoop(void) // 0x80032EE0
          * g_Sd_AudioStreamingStates are static there. */
         Sd_TaskPoolDrain();
         XaPlayer_Update();
+        {
+            extern void Pc_Audio_UpdateTrackedVoices(void);
+            Pc_Audio_UpdateTrackedVoices();
+        }
         Pc_MsgVoice_Update();
         Pc_DarkHarry_Update(); /* easter egg, pc_dark_harry.c */
         Pc_FogFloorFrameEnd();
