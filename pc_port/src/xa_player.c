@@ -756,7 +756,11 @@ static int FillAndQueueOne(unsigned int alBuffer) {
         g_XaPlayer.remainingSectors = 0;
         return 0;
     }
-    g_XaPlayer.remainingSectors -= matchedCount;
+    if ((uint32_t)matchedCount >= g_XaPlayer.remainingSectors) {
+        g_XaPlayer.remainingSectors = 0;
+    } else {
+        g_XaPlayer.remainingSectors -= (uint32_t)matchedCount;
+    }
 
     int channels = g_XaPlayer.isStereo ? 2 : 1;
     int frames = totalSamples / channels;
