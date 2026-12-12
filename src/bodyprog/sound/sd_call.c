@@ -958,6 +958,10 @@ void func_80046620(u16 sfxId, q0_7 balance, u8 vol, s8 pitch) // 0x80046620
         SpuGetVoiceAttr(&curAttr);
         Pc_VoiceTrack_Set(g_Sd_VabPlayingInfo.audioVabIdx, pcPosValid, &pcWorldPos, curAttr.addr);
     }
+    else
+    {
+        PsyX_SPUAL_ClearNextKeyOnAzimuth();
+    }
 #endif
 }
 
