@@ -1,5 +1,332 @@
 # Silent Hill PC Port — Changelog
 
+## beta-2026.12.19.1 -- 2026-12-19 - v0.95
+- Ray tracing has been added, including flashlight shadows, reflections, ambient occlusion and bounce lighting. The launcher's simple mode has new RT Normal, RT High and RT Ultra presets, with RT Ultra recommended for the best quality. RT settings can also be adjusted in game 
+- Some of the game's surfaces now have built in materials and reflections, like the sewer water and the hospital floors, with more coming in future updates
+- Volumetric fog: a moving mist that Harry and the monsters disturb as they walk through it, with light shafts from the flashlight. It's on by default for the "Enhanced: Normal" preset and up, however at normal it is just a layer on top of the original fog. Higher presets have World Visibility on, so in those it replaces the original fog. Dark areas where you use the flashlight have their own Volumetric Fog at Night setting, which is off by default. There's also a setting to prevent Harry from cutting through the fog if you prefer that look
+- World Visibility can now be set to a distance (80 to 320 m) as well as Off or Full. High presets and up use 160 m by default, which can see just as far and run slightly better than using full
+- The launcher's advanced options were updated with ray tracing, volumetric fog and world visibility (the Far View checkbox)
+- Audio overhaul by keylimesoda (Ric) with better 3D positioning and surround sound, and speaker layout changes now apply right away
+- Improved facial animations: mouths are now shaped and shaded in the style of games like Vagrant Story, and Character Face Animation is now on by default for the Normal preset and up. There's also a checkbox for it in the launcher's simple mode
+- New CRT, VHS and film grain filters using RetroArch's shaders (librashader), replacing the old post processing effects. Pick CRT or VHS in the quick menu, then the style you want. If you were using the old filters you'll be switched to the new equivalent, and the launcher's CRT checkbox uses the new one too 
+- PBR materials are now supported in texture packs (normal, roughness, metal, height and occlusion maps), and a texture pack can replace a single part of a texture page instead of the whole thing. See the texture and materials guide in the docs
+- New texture tool to make texture packs easier: point at any texture to see its name and save, copy, paste or compare it, including textures that were already replaced
+- 2D Control: Harry now turns smoothly toward the direction you push instead of snapping, with new 2D Turn Speed and 2D Turn Smoothing options in the quick menu
+- Button based sprinting is now on by default, so pushing the stick all the way walks and the run button runs, the same as classic controls. You can turn it off in the controls options
+- The left stick now uses the same sensitivity as DuckStation's analog default, so classic tank controls respond to small and medium pushes ("stick_sensitivity" in config.cfg)
+- New Ammo Counter option in the quick menu's HUD page, and new previous/next weapon commands you can bind (nextweapon/prevweapon)
+- New Cutscene H. Shift option to move cutscenes horizontally
+- New Arabic language pack that works with any disc, with an Arabic title screen, and the port's own menus show in Arabic too. Pick Arabic in the launcher's Game Language (Thanks to kane (scoopy0066) on discord!)
+- The newer options (ray tracing, volumetric fog, 2D control and more) are now translated in every language
+- The HD font and included hi-res textures load automatically, and HD Font can be turned on or off in game
+- Custom characters stand on their feet properly and their loose cloth moves in the wind
+- The launcher now has a subtle Ko-fi link in the top right of the simple view and in the banner's right click menu. Thanks as always to everyone who supports the project!
+- Dithering is much closer to the original now: distant models like monsters and Cheryl keep their dithering in the fog, the fog itself is dithered like on the PS1, and black voids and pitch black areas no longer show dithering. Brightness levels also match the original now. Huge thanks to shoober420 for all the detailed reports and comparisons
+- Fixed Harry turning pitch black in dark areas with the flashlight on
+- Fixed the wheelchair squeak in the opening alley being heard through the walls near the end of the alley
+- Fixed the flashlight lens flare showing through Harry and the floor
+- Fixed models and parts of the map disappearing in some cutscenes and camera angles (culling is now off for every preset above Low Spec)
+- Fixed auto aim sometimes picking the wrong target when enemies were far away, and a few rare crashes
+- Fixed the save screen highlight going past the edge of the list when scrolling quickly with the mouse wheel
+- Fixed the quick menu sometimes showing the wrong labels, and L1/R1 now switch pages in every camera mode
+- Melee weapons hit at the original game's rate again, so the chainsaw and drill no longer hit every frame
+- You can no longer save during the opening
+- The minimap and other port elements now fade out with the game's screen fades
+- The UWP Xbox One/S/X build is its own release and gets all of the above, with volumetric fog and the new post-processing looks
+
+Commit summaries:
+- Launcher: drop the unused config_simple.cfg path
+- Options: Next Page and Prev Page keep the cursor on that row
+- Escape can be bound; Delete cancels a key capture
+- Set Up QoL Mods in PC Options: install and remove the Essential QoL mods in game
+- QoL mods list: the restart line says what the restart is for
+- Window Mode in simple mode's Options page and in the quick menu
+- Skinned characters: loose cloth blows in the wind ("wind" shape key)
+- Ray-traced flashlight shadows: rt_shadows config key and rtshadows console command
+- Ray-traced reflections (rt_reflections) and the location marker
+- Presets: lighting per preset, and Low Spec without PGXP
+- Reflections show pool textures in full, take a roughness, and can name any palette
+- Movement: a light stick push walks at the normal pace
+- Quick menu fixes from uwp-port, and the PGXP batching fix in PsyCross
+- Enhanced: RTX Ultra preset, and the ray tracer prepared at start-up
+- Launcher: the simple view is shorter, shrinks to fit a small screen, and RTX Ultra can be picked
+- Wind on cloth: calmer indoors, and a strength per character
+- Movement: a full stick push sprints again on pads that stop short of the rim
+- The alley match is a per-pixel flame light; sewer water reflects strongly and ripples
+- Presets: culling on for Original, Low Spec and Normal
+- Options: the Quality row has a label for RTX Ultra
+- Larval Stalkers fade away again under per-pixel lighting
+- Launcher 2026.11.27.4: its preset table sets culling
+- PGXP Affects Snow: config key pgxp_snow, console pgxpsnow, quick menu row
+- Skinned characters: grounded by their feet; wind in pairs, with ripple, lift and droop
+- Texture pool array: native pool rows batch with VRAM in one texture array
+- Launcher: a window size the player chose is kept by presets and the Windowed box
+- PsyCross: reflections on water are a true image, not a negative
+- Sewer water: softer, murkier reflections that cover the whole surface (PsyCross)
+- Skinned replacement characters reflect in ray-traced mirrors
+- PsyCross: distant world draws correctly with the texture pool array
+- Full town rendering: no hole in the near town with culling on
+- Launcher 2026.11.27.7: culling on in every preset
+- The alley's match as a light the player can take out: double tap the flashlight button with no weapon equipped
+- Flame light on skinned characters by their own normals; a positional loop its caller released only fades (alley wheelchair)
+- Match: the flashlight waits half a second for a second tap; the strike sound is read from the alley's bank on the disc
+- Water reflections show through the pattern again; the flashlight follows a released tap after a quarter second
+- Ray tracing follows PGXP; the lamp is placed for mirrors under the classic flashlight too
+- PsyCross: additive prims cast no ray-traced shadow
+- PsyCross: water no longer takes the receiver pixels of what stands over it
+- Water reflections add to the water's own surface; a Hanged Scratcher knocked over undying ground keeps 1 health instead of 0
+- Location marker: a panel in the top right shows the picked texture, its name and the mark's details
+- Location marker names pool textures instead of calling them untextured, and shows them in its panel
+- PsyCross: water reflections ripple by the game's wave tile, without seams
+- PsyCross: water reflection no longer breaks along its triangles
+- PsyCross: water reflects at one strength across its triangles
+- Ray-traced ambient occlusion, half-size tracing, and the RTX Normal and RTX High presets
+- PsyCross: no occlusion read from a reflection (floor under water), no white seams in water
+- Match: the arm eases up and down instead of jumping; console rtx toggles all ray tracing for a before-and-after
+- Ray tracing: nothing behind a character shows through it as its shadow (meshes outside the receiver pass, painter order in it)
+- Ray tracing: skinned characters take part in shadows and occlusion; pool textures are named and reflect by their disc palette; DRU05F reflects faintly
+- rt_materials: listed surfaces gleam in the light; pool texture names as listed first; DRU05F 0.4 0.66
+- PsyCross: RT mirrored surfaces lit only on the lamp's side
+- RT materials: NAME/row and NAME/row@u0,v0,u1,v1 narrow a line to one picture of a texture file
+- RT reflections: the match flame shows in the sewer water
+- PsyCross: the match flame shows in the sewer water at an angle, with its glow
+- RT: rt_denoise setting and rtdenoise console command for frame blending
+- PsyCross: frame-count guided RT blur
+- RT: rt_gi, rt_gi_strength, rt_gi_samples and the rtgi console command
+- RT: bounce light in RTX High (2 rays) and Ultra (4 rays); rtgi + / rtgi - step its strength
+- RT: bounce light strength goes up to 10
+- PsyCross: RT bounce light no longer trails behind the beam
+- RT: bounce light strength defaults to 5; capped reflections, railing ghost
+- PsyCross: RT bounce light keeps up with the flashlight
+- FMV docs: ffmpeg 6/7/8 accepted, per-platform install steps
+- PBR maps for loose replacement textures
+- Credits: T-ReXx listed by name, Matej Balaskovic
+- Ray-traced reflections follow PBR maps (PsyCross pointer, modding guide)
+- Full town rendering: distant signs and props no longer draw dark and unfogged
+- Ray tracing: no view culling while an effect runs; hospital floor tiles reflect
+- Hospital ground-floor tiles reflect; PsyCross: AO no longer darkens wall boards
+- Hospital reception: the glazed door reflects
+- Texture tool: the location marker, with keys to save, copy, paste and compare
+- Texture tool: U also saves the composite (NAME_reference.png)
+- Texture tool: the free camera panel keeps its own row count
+- Piece replacements: replace one picture of a texture page, with its own maps
+- Extract dialog cuts textures into their pictures; pieces documented
+- PBR: height maps (_h.png) give parallax occlusion
+- Ray tracing: reflections show piece replacements
+- PBR: plain roughness (_r.png) and metal (_m.png) maps
+- Russian: draw the Cyrillic font from gamedata/font/russian.ttf
+- rt_materials: drop the reception door glass
+- russian.ttf: press only the tail of deep letters
+- Built-in text font: draw the game's letters from Tinos Bold
+- Built-in text font: Tinos Regular, matched to the hi-res redraw of the atlas
+- HD Font: an option, live switching, and a one-time question for mod users
+- Included hi-res textures: a packed set the game loads by itself
+- Docs: the included hi-res textures
+- Match: goes out for doors, map loads, movies, save points, scenes and a new or loaded game
+- RecompLauncher: setup file in every build, and --game to take the disc from anywhere
+- Config: the game writes config.cfg when there is none
+- Packaging: builds no longer carry config.cfg
+- Flashlight and match in rooms the game lights itself; no match in the opening
+- Lights in lit rooms are an option, off by default (daytime_flashlight, console daytimelight)
+- Texture pieces follow the game's objects: a mesh that is one object is one piece
+- Launcher: pieces are cut by the game's objects (one mesh, one piece), as the texture tool cuts them
+- Docs: pieces follow the game's objects
+- A loose replacement of a whole texture comes before the port's own pieces; texture and materials guide
+- Docs: texture and materials guide
+- Second colours are per piece, not per page
+- Docs: objects in a second colour are piece files
+- Texture tool saves VRAM-loaded textures under their file's name
+- Texture tool: a VRAM texture's composite takes its palettes from the models in memory
+- Ray tracing presets and console command are named RT, not RTX
+- Built-in font: a letter leaves the cell's last column to its shadow
+- Hospital floor tiles reflect a little less (0.45 to 0.32)
+- The repository is now SlickAmogus/sh1pc
+- Attract demos play the same way every time
+- Sine, cosine, SquareRoot12 and the rotation matrices compute what retail computes
+- Attract demos run the retail rules where the port changed them
+- Flying Air Screamers collide with Harry; attract demo 0 matches PSX
+- Attract demos are shown at the display's frame rate
+- Grey Children use their own map's body data; hits push as retail does
+- Romper collision table is whole; Dahlia and Kaufmann animate per map
+- Creeper, Groaner, Hanged Scratcher, Larval Stalker tables keep disc layout
+- Ray tracing settings in PC Options and the quick menu, under one switch
+- Volumetric fog (stage 1): moving mist that characters push aside, in the quick menu and the High presets
+- Volumetric fog (stage 2): beam shafts, mist on the real floor, classic flashlight beam
+- Volumetric fog: the match's flame glows in the mist
+- Built-in materials setting is on/off and wins over texture packs; cutscene letterbox switch
+- Fog strength default 1.00 (DuckStation match, #223) with a config migration; dither fix for black areas (#231)
+- PsyCross: GLES gives the fog tail's samplers their own units
+- Volumetric fog: visible ground mist on dark maps; clearing fits each body
+- Volumetric fog: drawn as a pass over the world, visible by day, beam and bodies show
+- Volumetric fog: flat dusty haze, separate Indoors and Night settings, stands in for the fog with the whole town drawn
+- Volumetric fog: PsyCross pointer (beam cone fixed, bounce light in the fog); docs
+- Ray tracing costs nothing on daylight streets where it shows nothing
+- Retail rules in normal play: tank run speed, fire during the raise, melee at retail's rate, event clock
+- World Visibility with the volumetric fog at any fog strength; Ultra keeps fog 1.0
+- Volumetric fog by light: replaces the game's fog in lit places, its own night intensity in dark ones; no room ghost
+- PsyCross: dark reflections in the water show again
+- PsyCross: Harry no longer goes black under his own flashlight
+- World Visibility gates the whole town in every mode
+- Volumetric fog replaces the game's fog only with World Visibility on
+- World Visibility range: Off, 80 to 320 m, Full
+- Lit interiors: volumetric fog replaces the game's fog without World Visibility
+- PsyCross: drop a stopped ray-traced effect's last image
+- Volumetric fog at night follows the game's flashlight rooms; fog rows in simple mode
+- Post-process: RetroArch shader preset looks (librashader)
+- librashader: ship the DLL from the repo
+- PsyCross: PC overlays drawn after the post-process look
+- Post-process: VHS looks; CRT, VHS and Sharpen grouped in the quick menu
+- PC Options: Post Process row adjusts again
+- librashader for macOS and Linux
+- Presets: town to 160 m from High up; volumetric fog from Normal up
+- Volumetric fog: released (SH_VOLFOG on by default)
+- PsyCross: builds on macOS, Linux and GLES again
+- PsyCross: one PGXP shadow entry per vertex word (whole-town frames ~10% faster)
+- Volumetric fog on the D3D11/Vulkan (ANGLE) renderers and the Xbox build
+- Xbox: new players start on Normal, not Low Spec
+- Post-process looks without librashader run as ported shaders
+- Map lights: lamps from gamedata/lights/<map>.txt and a daytime sun that shows normal maps
+- PBR maps load as .dds and attach to .dds colour textures
+- Console: night draws daylight areas with the night presets
+- Console: pbrview shows the normal, occlusion, roughness, metal or height map
+- Audio cleanup: audio_rate=auto negotiates, one XA player (PR #247 by keylimesoda)
+- Audio enhancements: spatial tuning keys, exclusive-mode FMV audio, vertical HRTF and tracked voices (PR #248 by keylimesoda)
+- PsyCross: software SPU audit and audio enhancements (PRs #30 and #31 by keylimesoda)
+- PsyCross: GLES highp VRAM decode (PR #25 by datamothra)
+- Speaker layout from the Options menu applies at once on the software SPU
+- Classic controls: stick speed from the whole push again; forward axis alone only in demos
+- Map lights: no sun without PBR maps (keeps the lean shaders); console night/langcheck declare their calls
+- Volumetric fog: off in the final boss arena (map7_s03)
+- QoL mods: no first-start install prompt on Android, iOS and web
+- Culling off above Low Spec, and back off for players we turned it on for
+- Quick menu: a row's name is re-drawn when the row under it changes
+- Volumetric fog on top of the game's fog: a quarter of its intensity
+- Game text stays readable under the CRT and other post-process looks
+- Controls: stick_sensitivity (default 1.33) for the left stick
+- View: Cutscene H. Shift, a horizontal shift for cutscenes (issue #244)
+- No saving during the opening (issue #250)
+- PsyCross: far 3D objects keep the dither through fog (issue #243)
+- Brightness levels match the console (issue #241)
+- Brightness: game colours back to the console's brightness*8+4
+- PsyCross: RT reflections filter the reflected texture
+- PsyCross: fog dither as the console's two passes (#243)
+- Quick menu: L1/R1 turn pages in every camera
+- Face animation: Vagrant Story style, on above Low Spec
+- Launcher: Ko-fi link in the top right corner
+- Light Glow (light_glow), facecycle, mouths keep the shadow under the lip
+- Launcher: full-word minimap corners on the simple page, Portuguese (Brasil)
+- Faces: teeth only across the middle of the mouth and shaded, none on 1-texel openings
+- Face tools: hand-painted mouth strips in tools/chara_face/mouths override the generated ones
+- Faces: mouth openings shaped per pixel, all nine characters regenerated
+- Launcher: save Native (PSX) dithering under the Native (PSX) resolution
+- PsyCross: dither 5-bit cut matches the console's integer maths (#231)
+- Launcher: Ray Tracing dropdown in the advanced view; External Console removed
+- Launcher: Fog dropdown and Vis checkbox replace the fog slider; RT Quality Normal is Medium
+- 2D controls: Harry eases into a new direction instead of snapping
+- Ammo counter (quick menu HUD, off by default); prev/next weapon commands
+- Launcher simple view: Face Animations checkbox
+- 2D turn speed and Harry-parts-fog settings in the quick menu
+- PsyCross: Native dithering uses whole-pixel square cells (#258)
+- 2D Turn Smoothing: the turn rate winds up and down
+- 2D snap folded into 2D Turn Speed (400% = snap)
+- Flashlight lens flare no longer paints through Harry
+- Resolution row shows the mode exclusive fullscreen actually got (#257)
+- Flashlight flare: use the original's own visibility test
+- Show 'Preparing ray tracing' only when the build or driver changed
+- PsyCross: coplanar reflection hits take the prim drawn last
+- Port-drawn screen elements fade with the game's screen fades
+- Texture tool works on replaced textures
+- Mouse wheel: count notches instead of edge-detecting the latch
+- Volumetric fog: black-fog scenes count as night
+- Distance macros sum their squares in 64 bits
+- Button based sprinting on by default
+- Save screen: scroll with the wheel before keeping the selection in view
+- Fixes from the Rust conversion's findings
+
+## beta-2026.11.25.1 -- 2026-11-25 - v0.9
+- New Simple Mode in the launcher: pick a quality preset (Original, Enhanced: Low Spec, Enhanced: Normal, Enhanced: High Quality or Enhanced: Ultra Quality), set Dithering, Logging, Windowed, CRT Filter, the minimap, your disc and game language, and hit Play. New installs start in it, and the "Mode: Simple / Advanced" switch at the bottom (or "Advanced mode" when you right click the banner) takes you to the full launcher and back
+- A preset only sets the normal graphics settings, so switching to Advanced shows exactly what the preset chose. If you change those settings in Advanced or in game the preset shows as Custom, and a changed resolution shows as "(Custom Resolution)" next to the preset
+- If you already had the launcher you stay in Advanced and get asked once if you want to switch to Simple Mode
+- The presets are in game too: with Simple Mode on, the Graphics page of PC Options and the quick menu shows Quality, Resolution, Render Scale, Dithering, Post Process and Tone Mapping instead of the full list, and a new Config Mode row at the top of the quick menu's Graphics page switches between Simple and Advanced ("simple_mode")
+- Realtime updates can now update the launcher itself, and Simple Mode checks for realtime updates automatically
+- Escape now pauses the game instead of resetting to the title. Exit Game is unbound by default ("key_exit_game") and Escape is a second Pause key ("key_start_2"); if you never changed the Exit Game key it is moved for you, and if you did it is left alone
+- Character Face Animation: mouths are now painted shapes that follow each sound of the line for the whole cast, with shaded lips, and the eyelids and mouths sit on the face properly and take its lighting. Blinking uses painted frames. This is off by default, enable via the quick menu.
+- Character Select now tells you when downloaded characters have updates and offers to update them
+- The in-game Resolution option now lists the resolutions your monitor supports (so ultrawide no longer gets stuck in 16:9), lists 4:3 and 16:9 sizes up to your screen in windowed mode, and has Native PSX as a choice that applies right away
+- Dialog Pause now holds the next subtitle with its voice like the PlayStation does, and the wait is about a second
+- Menus now use the controls of the camera you are in instead of always the classic ones, and in the alternate cameras turning and strafing work properly from your binds
+- Dithering now reaches replacement textures, and the loading screen is dithered like on the console
+- Movies now get the post-processing effects, wait for music that is still fading in like the console does, and Lisa's introduction has the movie's music under it
+- Film grain no longer rolls and PSX Retro has square pixels, and the new "postscale" console setting changes how coarse the post-process detail is
+- New "bosssave" console setting lets you save during a boss fight
+- Custom character models: the empty left hand turns in toward the thigh like Harry's, the pistol sits in the hand better by default, and a new "arm_out" setting in a model's ini moves the arms out
+- Mod Manager: plugins switch on by themselves when a mod needs them, and DLL mods show a one-time note
+- Russian: option labels and dialogs for fan-translated discs (Thanks to DurkaEbanaya PR on github), and the last two untranslated overlay rows in the Russian pack
+- Snow flakes match the original again with PGXP on and off
+- Fixed the elevator doors' second sound playing a few rooms late
+- Linux: libjpeg is linked in, so the build starts on Fedora and other distros
+- thetrexx added to the PC port credits
+
+Commit summaries:
+- release-nightly: list the commits after a release whose commit was rewritten
+- Dialog Pause: the next subtitle waits with its voice, as on the PlayStation
+- Launcher 2026.11.15.2: the Dialog Pause tooltip describes the wait as it works now
+- Dialog Pause: console frame time and music/bank loads in the voice model
+- Controls: menus use the scheme of the camera in use, not always classic
+- Launcher 2026.11.16.1: Dialog Pause wait is about a second; alt-cam binds drive menus
+- Dialog Pause: builds without OpenAL again (web)
+- Alternate cameras: Turn turns, Sidestep strafes, and both come from the binds
+- PsyCross: dithering reaches surfaces with replacement textures
+- PsyCross: the dither pattern stays through fog
+- PsyCross: dithering at full strength through all fog
+- PsyCross: dithering fades out again at the very end of fog
+- Adding changelog
+- PsyCross: the fog behind the world is dithered with PGXP on as well
+- Movies get the post-processing too
+- PsyCross: grain that does not roll, PSX Retro with square pixels
+- postscale: a console setting for how coarse the post-process detail is
+- PsyCross: a scale for the post-process looks' pixel-sized detail
+- bosssave: a console setting that lets a boss fight be saved
+- Sponsor button: link the repo to Ko-fi [skip ci]
+- Russian: option labels and dialogs for fan-translated discs (PR #187 by DurkaEbanaya)
+- Russian pack: the last two untranslated overlay rows
+- Elevator doors: the second sound plays with the door, not a few rooms later
+- Lisa's introduction: the movie's music plays under it
+- Movies wait for music that is still fading in, as the console does
+- Snow flakes match the original again, with PGXP on and off
+- Credits: thetrexx joins the PC port contributors
+- Mod Manager: plugins switch on by themselves, and DLL mods get a one-time note
+- Realtime releases: the publisher signs its GitHub API calls
+- Linux: libjpeg is linked in, so the build starts on Fedora and other distros
+- Loading screen is dithered when dithering is on, as on the console
+- Skinned characters: empty left hand rolls to face the thigh like Harry's
+- Skinned characters: palm side from the hand's flat, default gun fit, arm_out
+- Face animation: lids follow the face and match it, mouths open wider
+- Face animation: painted mouth shapes from each line's track (Harry, Cybil)
+- Face animation: painted mouth shapes for the whole cast
+- Face animation: mouth patch keeps its width, lids reach further
+- Face animation: shaded lips and varied mouth shapes; Cybil's "Hold it!" line
+- Character Select offers the updates downloaded characters have
+- Face animation: eye and mouth patches lie on the face; painted blink frames
+- Face animation: eye and mouth patches take the face's own normals
+- Escape pauses instead of warm-resetting; Dark Harry off by default
+- Simple mode: quality presets with their own config, launcher simple view
+- Simple mode: wide page over fog, preset list, logging, Config Mode, realtime launcher updates
+- Simple mode: Low Spec listed before Normal
+- Launcher: External Console sits on the Mode row, in the right column
+- Simple mode: Windowed box, in-game Resolution row, Menus Only for enhanced
+- Simple mode: one config, presets are settings, Custom when they differ
+- Simple mode: CRT Filter box, post effect and tone map free, Options Quality row, display-mode resolutions
+- Resolution row: native PSX is a choice and applies live; Ultra shows the whole town
+- Launcher: no seam in the simple view's fog
+- Simple mode: Render Scale is the player's, with a row of its own
+- Presets for builds with no launcher: new players start on one, the rest are told once
+- Launcher: the simple view is titled SILENT HILL PC
+- Presets: culling is the player's; preload chunks follows the preset
+- Presets: 8x anisotropic for High, 16x for Ultra (Normal stays 4x)
+- PsyCross: dithering fades out with fog again, and the void is left flat
+- Launcher: the simple view's fog and snow never stop
+
 ## beta-2026.11.15.1 -- 2026-11-15
 - New Character Select screen: choose which model each character uses, with a live preview you can turn with the mouse and click to play its animations. It's under Character Customization in PC Options and in the quick menu, or type charmenu in the console
 - Additional Characters: download new character models right from the game. The first row of Character Select lists them by series with a preview; tick a character, a whole series or Download All and they install. The launcher's Mod Manager has the same list in its Additional Characters section, and it takes over from the old character packs (it asks before replacing them)
