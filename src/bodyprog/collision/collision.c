@@ -1,6 +1,8 @@
 #include "game.h"
 #ifdef SH_PC_PORT
 #include "pc_pick.h"
+#else
+#define Pc_Pick_IsNoCollide(chara) false
 #endif
 #include "inline_no_dmpsx.h"
 

@@ -25,6 +25,12 @@
 #define MAP_MSG_LINE_MAX FONT_12X16_LINE_COUNT_MAX
 #endif
 
+/** Text index 2D layer.
+ * If modifying `Gfx_StringSetPosition`, when setting it to
+ * a value lower than 6, text will not be affected by the fade effect.
+ */
+static s32 g_Strings2dLayerIdx = 6;
+
 #ifdef SH_PC_PORT
 /* Page continuation state (see text_draw.h). Offsets are into `s_PageMsg`, so a
  * message re-examined later starts from the top: the pointer is re-latched below
@@ -37,11 +43,6 @@ static s32         s_PageNext; /* where the next page starts; 0 = none pending *
 static s16         s_PageColorId;
 static s32         s_PageAlign;
 
-/** Text index 2D layer.
- * If modifying `Gfx_StringSetPosition`, when setting it to
- * a value lower than 6, text will not be affected by the fade effect.
- */
-static s32 g_Strings2dLayerIdx = 6;
 
 /* Text Size (g_PcConfig.textSize) for the message being drawn: Q12 factor and
  * the 240-line Y it grows from. 1.0 leaves every glyph on the original path. */

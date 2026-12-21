@@ -24,8 +24,13 @@ static s_MemCard_SaveHeader g_MemCard_BasicSaveInfo1[MEMCARD_FILE_COUNT_MAX];
 static s_MemCard_SaveHeader g_MemCard_BasicSaveInfo2[MEMCARD_FILE_COUNT_MAX];
 static s_MemCard_SaveHeader g_MemCard_BasicSaveInfo3[MEMCARD_FILE_COUNT_MAX];
 
+#ifndef SH_PC_PORT
+extern u_long g_MemCard_SaveIconTim[];
+#endif
+
 #ifdef SH_PC_PORT
 #include "main/fileinfo.h"
+
 
 /* Every release stores identical save data under its own name prefix, and one
  * PC build plays all three discs. So a file is found under any region's name
@@ -1369,7 +1374,7 @@ void MemCard_SaveBlockInit(s_PsxSaveBlock* saveBlock, s8 blockCount, s32 saveIdx
         memcpy((u8*)saveBlock + 0x80, SAVE_ICON_PIXELS, sizeof(SAVE_ICON_PIXELS));
     }
 #else
-    OpenTIM(&D_800A8D98);
+    OpenTIM(g_MemCard_SaveIconTim);
     ReadTIM(&iconTexture);
 
     memcpy(saveBlock->iconPalette, iconTexture.caddr, iconTexture.crect->w * iconTexture.crect->h * 2);

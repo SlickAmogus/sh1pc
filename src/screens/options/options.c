@@ -71,6 +71,10 @@ static s32 g_ExtraOptionsMenu_BulletMultMax;
 // MAIN AND EXTRA OPTION SCREEN
 // ========================================
 
+#ifndef SH_PC_PORT
+#define OPT_VOLUME_BAR_DX 0
+#endif
+
 #ifdef SH_PC_PORT
 /* ============================================================================
  *  PC OPTIONS MENU  (repurposes the "Screen Position" main-menu entry)
