@@ -499,6 +499,7 @@ s32 vcExecCamera(void) // 0x80080FBC
     return vcRetSmoothCamMvF(&sv_old_cam_pos, &vcWork.cam_pos, &sv_old_cam_mat_ang, &vcWork.cam_mat_ang);
 }
 
+#ifdef SH_PC_PORT
 /* [CAMSNAP] one-line dump of everything that differs per camera shot, for the
  * per-scene vertical framing riddle (some shots need vshift 11, others 0).
  * Pressed by the user at a good spot and a bad spot; diffing the two lines --
@@ -599,6 +600,7 @@ void Pc_CamSnapDump(void)
                 (int)GsWSMATRIX.m[2][0], (int)GsWSMATRIX.m[2][1], (int)GsWSMATRIX.m[2][2],
                 (long)GsWSMATRIX.t[0], (long)GsWSMATRIX.t[1], (long)GsWSMATRIX.t[2]);
 }
+#endif
 
 void vcSetAllNpcDeadTimer(void) // 0x8008123C
 {
@@ -2414,7 +2416,7 @@ void vcMakeIdealCamPosUseVC_ROAD_DATA(VECTOR3* ideal_pos, VC_WORK* w_p, enum _VC
     q3_12 frameAngleStep = (q3_12)TIMESTEP_SCALE_30_FPS(g_DeltaTime, ANGLE_DELTA_RANGE);
     if (frameAngleStep <= 0) frameAngleStep = 1; /* never round to zero */
 #else
-    q3_12 frameAngleStep = ANGLE_DELTA_RANGE;
+    #define frameAngleStep ANGLE_DELTA_RANGE
 #endif
 
     if (abs(w_p->chara_ang_spd_y) > Q12_ANGLE(20.0f))
@@ -2429,6 +2431,9 @@ void vcMakeIdealCamPosUseVC_ROAD_DATA(VECTOR3* ideal_pos, VC_WORK* w_p, enum _VC
     {
         delta_angle = -frameAngleStep;
     }
+#ifndef SH_PC_PORT
+    #undef frameAngleStep
+#endif
 
     w_p->cam_chara2ideal_ang_y = Math_AngleNormalize(delta_angle + base_angle);
 

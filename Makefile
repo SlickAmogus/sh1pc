@@ -137,7 +137,7 @@ COMPTEST        := $(TOOLS_DIR)/compilationTest.sh
 OPT_FLAGS           := -O2
 DL_FLAGS            := -G0
 ENDIAN              := -EL
-INCLUDE_FLAGS       := -Iinclude -I $(BUILD_DIR) -Iinclude/psyq -Iinclude/decomp
+INCLUDE_FLAGS       := -Iinclude -I $(BUILD_DIR) -Iinclude/psyq -Iinclude/decomp -Iinclude/psx_stubs
 DEFINE_FLAGS        := -D_LANGUAGE_C -DUSE_INCLUDE_ASM
 CPP_FLAGS           := $(INCLUDE_FLAGS) $(DEFINE_FLAGS) -P -MMD -MP -undef -Wall -lang-c -nostdinc -DVER_${GAME_VERSION}
 ifeq ($(USE_COMMON),1)

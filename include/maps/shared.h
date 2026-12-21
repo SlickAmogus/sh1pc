@@ -1133,7 +1133,7 @@ typedef struct
     /* 0x1C */ VECTOR3            position; /** Q19.12 */
     /* 0x28 */ SVECTOR3           rotation; /** Q19.12 */
 } s_WorldObjectPose;
-STATIC_ASSERT_SIZEOF(s_WorldObjectPose, 0x34);
+STATIC_ASSERT_SIZEOF(s_WorldObjectPose, 0x30);
 
 typedef struct
 {

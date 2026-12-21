@@ -13,6 +13,12 @@ typedef unsigned short     u16;
 typedef unsigned int       u32;
 typedef unsigned long long u64;
 
+#ifndef SH_PC_PORT
+// The PC port's shared code casts pointers through these; the PS1 has no <stdint.h>.
+typedef unsigned int       uintptr_t;
+typedef signed int         intptr_t;
+#endif
+
 typedef signed char        q0_7;   // Q0.7 fixed-point.
 typedef signed short       q11_4;  // Q11.4 fixed-point.
 typedef signed short       q7_8;   // Q7.8 fixed-point.

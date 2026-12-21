@@ -25,6 +25,8 @@ extern float g_PsxWorldVScale, g_PsxWorldVShift;
  * culling entirely, as its name promises. */
 #define SH_CULL_LOOSE (PC_CULL_OFF() ? 8192 : 64)
 #define SH_VCULL_HALF_H     ((s32)((float)(g_GameWork.gsScreenHeight >> 1) * (g_PsxWorldVScale > 1.0f ? g_PsxWorldVScale : 1.0f)            + (g_PsxWorldVShift < 0.0f ? -g_PsxWorldVShift : g_PsxWorldVShift) + 0.5f) + SH_CULL_LOOSE)
+#else
+#define SH_VCULL_HALF_H (g_GameWork.gsScreenHeight >> 1)
 #endif
 
 #include <psyq/gtemac.h>

@@ -1155,7 +1155,7 @@ extern u8      D_800C4606;
 extern s32     sharedData_800D32A0_0_s02;
 extern s32     g_Player_LastWeaponSelected;
 extern s8      g_Player_RockDrill_DirectionAttack;
-extern s_AnimInfo HARRY_BASE_ANIM_INFOS[256];
+extern s_AnimInfo HARRY_BASE_ANIM_INFOS[];
 extern s_CollisionPoint g_CollisionPointCache;
 struct _SaveScreenElement;
 extern struct _SaveScreenElement* g_MemCard_ActiveSavegameEntry;

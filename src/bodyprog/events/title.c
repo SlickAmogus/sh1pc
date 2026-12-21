@@ -769,7 +769,7 @@ void GameState_MainMenu_Update(void) // 0x8003AB28
                     Pc_ConsoleApplyPendingFlags();
                 }
 #else
-                GameBoot_MapLoad(MapOverlayId_MAP0_S00);
+                GameBoot_MapLoad(MapIdx_MAP0_S00);
 #endif
                 GameFs_StreamBinLoad();
                 SD_Call(Sfx_MenuStartGame);
