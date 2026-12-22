@@ -11,7 +11,7 @@
 // Called by cutscene event code.
 // TODO: Make this separate split in each map instead of `#include`.
 
-void sharedFunc_800CCB8C_0_s01(VECTOR* arg0, VECTOR* arg1, s16 arg2, s32 arg3, s16 arg4, s16 arg5, s32 arg6, s32 arg7)
+void Glass_Spawn(VECTOR* arg0, VECTOR* arg1, s16 arg2, s32 arg3, s16 arg4, s16 arg5, s32 arg6, s32 arg7)
 {
     typedef struct
     {
@@ -179,7 +179,7 @@ void sharedFunc_800CCB8C_0_s01(VECTOR* arg0, VECTOR* arg1, s16 arg2, s32 arg3, s
     }
 }
 
-bool sharedFunc_800CD1F8_0_s01(POLY_FT4** poly, s32 idx)
+bool Glass_Draw(POLY_FT4** poly, s32 idx)
 {
     s32                temp_s2;
     s32                temp_s1;

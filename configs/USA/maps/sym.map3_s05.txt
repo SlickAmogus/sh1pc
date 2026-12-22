@@ -24,10 +24,10 @@ sharedData_800CB094_3_s01       = 0x800CB4FC;
 //-----------------------------------------------------------
 //--- PA: 0x00207C   VA: 0x800CB5F4   subsegment: c, unk_draw
 //-----------------------------------------------------------
-sharedFunc_800CAAD0_1_s05       = 0x800CB5F4; // type:func
-sharedFunc_800CABF8_1_s05       = 0x800CB71C; // type:func
-sharedFunc_800CB040_1_s05       = 0x800CBB64; // type:func
-sharedFunc_800CB884_1_s05       = 0x800CC3A8; // type:func
+Fire_Update       = 0x800CB5F4; // type:func
+Fire_InitSlot       = 0x800CB71C; // type:func
+Fire_Draw0       = 0x800CBB64; // type:func
+Fire_Draw1       = 0x800CC3A8; // type:func
 
 //-----------------------------------------------------------
 //--- PA: 0x003428   VA: 0x800CC9A0   subsegment: c, particle
@@ -217,7 +217,7 @@ sharedData_800DFB6C_0_s00       = 0x800DAD0C; // type:s32
 sharedData_800DFB70_0_s00       = 0x800DAD10; // type:s32
 sharedData_800DFB7C_0_s00       = 0x800DAD20;
 g_Effect_BloodSplats            = 0x800DD050;
-sharedData_800D8568_1_s05       = 0x800DD180;
+g_FireState       = 0x800DD180;
 g_ParticleVectors0              = 0x800DD1B0; // type:ParticleVectors
 g_ParticleVectors1              = 0x800DD1E0; // type:ParticleVectors
 sharedData_800E0CA8_0_s00       = 0x800DD20C; // type:s32

@@ -901,7 +901,7 @@ void func_800D8FF8(void) // 0x800D8FF8
             break;
 
         case 6:
-            sharedFunc_800CCB8C_0_s01(&D_800CC594, &D_800CC5A0, Q12(2.4f), Q12(0.022f), Q12(0.18f), Q12(0.2f), Q12(0.05f), 0);
+            Glass_Spawn(&D_800CC594, &D_800CC5A0, Q12(2.4f), Q12(0.022f), Q12(0.18f), Q12(0.2f), Q12(0.05f), 0);
             Sfx_WithFlagsPlay(Sfx_Unk1658, &D_800CC5AC, Q8(0.5f), SfxFlag_None);
             Event_CharaAnimCmdExecute(CharaAnimCmd_SetState, &g_SysWork.playerWork.player, 167, false);
             SysWork_StateStepIncrement(0);

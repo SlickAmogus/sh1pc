@@ -410,7 +410,7 @@ void func_8005E89C(void) // 0x8005E89C
                 {
                     if (g_MapOverlayHdr.unkTable1_4C[i].field_A == 12)
                     {
-                        g_MapOverlayHdr.func_60(i, 0);
+                        g_MapOverlayHdr.particleSlotInit(i, 0);
                     }
                 }
                 break;
@@ -445,7 +445,7 @@ void func_8005E89C(void) // 0x8005E89C
                         Rng_GenerateUInt(0, 4095) > g_MapOverlayHdr.field_5C->field_10 &&
                         Rng_GenerateInt(0, 15) != 0)
                     {
-                        g_MapOverlayHdr.func_60(i, 1);
+                        g_MapOverlayHdr.particleSlotInit(i, 1);
                     }
                 }
                 break;
@@ -487,7 +487,7 @@ void func_8005E89C(void) // 0x8005E89C
             }
         }
 
-        g_MapOverlayHdr.func_9C();
+        g_MapOverlayHdr.waterEffectDraw();
     }
 
     for (i = 0; i < ARRAY_SIZE(D_800C42E8); i++)
@@ -572,43 +572,43 @@ void func_8005E89C(void) // 0x8005E89C
 
             case 8:
             case 10:
-                g_MapOverlayHdr.func_64(&poly, i);
+                g_MapOverlayHdr.particleDraw810(&poly, i);
                 break;
 
             case 9:
             case 11:
-                g_MapOverlayHdr.func_68(&poly, i);
+                g_MapOverlayHdr.particleDraw911(&poly, i);
                 break;
 
             case 7:
-                g_MapOverlayHdr.func_70(&poly, i);
+                g_MapOverlayHdr.particleDraw7(&poly, i);
                 break;
 
             case 5:
-                g_MapOverlayHdr.func_78(&poly, i);
+                g_MapOverlayHdr.particleDraw5(&poly, i);
                 break;
 
             case 13:
-                g_MapOverlayHdr.func_80(i);
+                g_MapOverlayHdr.particleUpdate13(i);
                 break;
 
             case 14:
-                g_MapOverlayHdr.func_84(&poly, i);
+                g_MapOverlayHdr.particleDraw14(&poly, i);
                 break;
 
             case 23:
             case 24:
             case 25:
             case 26:
-                g_MapOverlayHdr.func_8C(&poly, i);
+                g_MapOverlayHdr.particleDraw23to26(&poly, i);
                 break;
 
             case 27:
-                g_MapOverlayHdr.func_98(&poly, i);
+                g_MapOverlayHdr.particleDraw27(&poly, i);
                 break;
 
             case 28:
-                g_MapOverlayHdr.func_A4(&poly, i);
+                g_MapOverlayHdr.particleDraw28(&poly, i);
                 break;
 
             case 31:
@@ -616,19 +616,19 @@ void func_8005E89C(void) // 0x8005E89C
                 break;
 
             case 32:
-                g_MapOverlayHdr.func_90(&poly, i);
+                g_MapOverlayHdr.particleDraw32(&poly, i);
                 break;
 
             case 33:
-                g_MapOverlayHdr.func_AC(&poly, i);
+                g_MapOverlayHdr.particleDraw33(&poly, i);
                 break;
 
             case 34:
-                g_MapOverlayHdr.func_B0(&poly, i);
+                g_MapOverlayHdr.particleDraw34(&poly, i);
                 break;
 
             case 35:
-                g_MapOverlayHdr.func_B4(&poly, i);
+                g_MapOverlayHdr.particleDraw35(&poly, i);
                 break;
         }
     }
@@ -651,7 +651,7 @@ void func_8005E89C(void) // 0x8005E89C
 
     if (D_800C4414 & (1 << 5))
     {
-        g_MapOverlayHdr.func_A8();
+        g_MapOverlayHdr.lighthouseEffectDraw();
     }
 
 #ifdef SH_PC_PORT

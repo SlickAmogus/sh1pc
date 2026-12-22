@@ -1428,7 +1428,7 @@ void Map_WorldObjectsUpdate(void) // 0x800DDA84
     {
         if (!D_800E5A99 && Savegame_EventFlagGet(EventFlag_M1S03_KeyDownTheDrain))
         {
-            sharedFunc_800CBC98_1_s02();
+            Water_EffectStart();
             D_800E5A99 = 1;
         }
 
@@ -1441,7 +1441,7 @@ void Map_WorldObjectsUpdate(void) // 0x800DDA84
     {
         if (D_800E5A99)
         {
-            sharedFunc_800CBD58_1_s02();
+            Water_EffectStop();
             D_800E5A99 = 0;
         }
     }

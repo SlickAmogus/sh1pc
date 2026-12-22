@@ -734,29 +734,29 @@ void func_800D3420(void) // 0x800D3420
             CutsceneBorder_ForceShow();
             g_Cutscene_Timer3         = Q12(96.0f);
 
-            sharedData_800D8568_1_s05.field_1  = 3;
-            sharedData_800D8568_1_s05.flags_0  = (1 << 4) | (1 << 0);
-            sharedData_800D8568_1_s05.field_C  = 0xFA;
-            sharedData_800D8568_1_s05.field_12 = -0x2333;
-            sharedData_800D8568_1_s05.field_14 = -0x1333;
-            sharedData_800D8568_1_s05.field_1C = 0x400;
-            sharedData_800D8568_1_s05.field_E  = -0x800;
-            sharedData_800D8568_1_s05.field_3  = 0x40;
-            sharedData_800D8568_1_s05.field_4  = 0x80;
-            sharedData_800D8568_1_s05.field_5  = 0xFF;
-            sharedData_800D8568_1_s05.field_8  = 0x80;
-            sharedData_800D8568_1_s05.field_20 = 0xB04B0;
-            sharedData_800D8568_1_s05.field_24 = 0x132CE;
-            sharedData_800D8568_1_s05.field_6  = 0x14;
-            sharedData_800D8568_1_s05.field_A  = 0x1000;
-            sharedData_800D8568_1_s05.field_2  = 8;
+            g_FireState.field_1  = 3;
+            g_FireState.flags_0  = (1 << 4) | (1 << 0);
+            g_FireState.field_C  = 0xFA;
+            g_FireState.field_12 = -0x2333;
+            g_FireState.field_14 = -0x1333;
+            g_FireState.field_1C = 0x400;
+            g_FireState.field_E  = -0x800;
+            g_FireState.field_3  = 0x40;
+            g_FireState.field_4  = 0x80;
+            g_FireState.field_5  = 0xFF;
+            g_FireState.field_8  = 0x80;
+            g_FireState.field_20 = 0xB04B0;
+            g_FireState.field_24 = 0x132CE;
+            g_FireState.field_6  = 0x14;
+            g_FireState.field_A  = 0x1000;
+            g_FireState.field_2  = 8;
 
             g_SysWork.sysFlags |= SysFlag_CutsceneActive;
 
-            sharedFunc_800CAAD0_1_s05();
+            Fire_Update();
 
             g_SysWork.lightBoneCoord = NULL;
-            Math_Vector3Set(&g_SysWork.lightPosition, sharedData_800D8568_1_s05.field_20, Q12(-2.0f), sharedData_800D8568_1_s05.field_24 + Q12(1.5f));
+            Math_Vector3Set(&g_SysWork.lightPosition, g_FireState.field_20, Q12(-2.0f), g_FireState.field_24 + Q12(1.5f));
             g_SysWork.lensFlareBoneCoord = NULL;
             Math_SetSVectorFast(&g_SysWork.lightRotation, Q12_ANGLE(-90.0f), Q12_ANGLE(0.0f), Q12_ANGLE(0.0f));
 

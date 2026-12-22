@@ -1,4 +1,4 @@
-/* split_head support funcs (sharedFunc_800CAAD0_1_s05 family) — compiled
+/* split_head support funcs (Fire_Update family) — compiled
  * per-map in retail hosts, absent from the exe import lib.
  * unk_draw.c is only compilable as one of its three host variants (the map
  * define selects the map header its shared-data types/sizes come from), so

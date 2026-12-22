@@ -495,25 +495,25 @@ void func_800D64E0(void) // 0x800D64E0
             break;
 
         case 10:
-            sharedData_800D8568_1_s05.field_1  = 3;
-            sharedData_800D8568_1_s05.flags_0  = 0x18;
-            sharedData_800D8568_1_s05.field_C  = 0x12C;
-            sharedData_800D8568_1_s05.field_12 = Q12(-0.2f);
-            sharedData_800D8568_1_s05.field_14 = Q12(0.05f);
-            sharedData_800D8568_1_s05.field_18 = Q12(0.6f);
-            sharedData_800D8568_1_s05.field_1A = Q12(0.6f);
-            sharedData_800D8568_1_s05.field_E  = Q12(-1.0f);
-            sharedData_800D8568_1_s05.field_20 = Q12(21.6f);
-            sharedData_800D8568_1_s05.field_24 = Q12(-20.0f);
-            sharedData_800D8568_1_s05.field_3  = 0x20;
-            sharedData_800D8568_1_s05.field_4  = 0x40;
-            sharedData_800D8568_1_s05.field_6  = 0x2D;
-            sharedData_800D8568_1_s05.field_5  = 0x20;
-            sharedData_800D8568_1_s05.field_8  = 0x100;
-            sharedData_800D8568_1_s05.field_A  = Q12(1.0f);
-            sharedData_800D8568_1_s05.field_2  = 8;
+            g_FireState.field_1  = 3;
+            g_FireState.flags_0  = 0x18;
+            g_FireState.field_C  = 0x12C;
+            g_FireState.field_12 = Q12(-0.2f);
+            g_FireState.field_14 = Q12(0.05f);
+            g_FireState.field_18 = Q12(0.6f);
+            g_FireState.field_1A = Q12(0.6f);
+            g_FireState.field_E  = Q12(-1.0f);
+            g_FireState.field_20 = Q12(21.6f);
+            g_FireState.field_24 = Q12(-20.0f);
+            g_FireState.field_3  = 0x20;
+            g_FireState.field_4  = 0x40;
+            g_FireState.field_6  = 0x2D;
+            g_FireState.field_5  = 0x20;
+            g_FireState.field_8  = 0x100;
+            g_FireState.field_A  = Q12(1.0f);
+            g_FireState.field_2  = 8;
 
-            sharedFunc_800CAAD0_1_s05();
+            Fire_Update();
             SD_Call(Sfx_Unk1533);
             func_8008D438();
             SysWork_StateStepIncrement(0);
@@ -535,8 +535,8 @@ void func_800D64E0(void) // 0x800D64E0
             break;
 
         case 14:
-            sharedData_800D8568_1_s05.field_1 = 1;
-            sharedData_800D8568_1_s05.field_2 = 4;
+            g_FireState.field_1 = 1;
+            g_FireState.field_2 = 4;
 
             Event_WaitTimer(Q12(0.5f), false);
             break;

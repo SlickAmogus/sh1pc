@@ -54,7 +54,7 @@ crash" outcome.
   before the deref; restored MIPS left-to-right order. Caused an in-game NULL deref.
   commit [`c49602177`](https://github.com/SlickAmogus/sh1pc/commit/c49602177)
 - **Integer divide-by-zero — chemical-on-hand cutscene crash.** The melting-smoke
-  particle updater `sharedFunc_800CBB30_1_s01` does `Rng_Rand16() % temp_s1`; a
+  particle updater `Smoke_ParticleDraw` does `Rng_Rand16() % temp_s1`; a
   freshly-spawned particle has ~zero velocity so `temp_s1` (its speed) is 0 → `#DE`.
   WinDbg-confirmed. Guard the `%` and the sibling growth-term `/` (its denominator
   reaches 0 as the cos input sweeps); also fixes map6_s04 (shares the file).
@@ -66,7 +66,7 @@ crash" outcome.
   [`unk_draw_800CDCE0.c`](https://github.com/SlickAmogus/sh1pc/blob/pc-port/src/maps/map1_s03/unk_draw_800CDCE0.c) ·
   commit [`ace3bc504`](https://github.com/SlickAmogus/sh1pc/commit/ace3bc504)
 - **Classroom-key crash + camera-warp crash (user crash dumps).** The school
-  water-drip drawer `sharedFunc_800CBDA8_1_s02` divides by emitter duration
+  water-drip drawer `Water_ParticleDraw` divides by emitter duration
   fields that can be 0; `vcAutoRenewalCamTgtPos` divides the warp delta by
   `g_DeltaTime`, which is 0 on pause/console/sub-hblank frames on PC.
   commit [`773bc4f29`](https://github.com/SlickAmogus/sh1pc/commit/773bc4f29)
@@ -769,7 +769,7 @@ through the other. Invisible to zero-stub audits because both halves hold
   data. map2_s01 is the CHURCH, not "Old SH sewers" (spec corrected); its
   pre-Dahlia silence is authentic. Shared Sd_* chain verified healthy
   end-to-end. Still open: map3_s05 vine-fire loop constant volume
-  (`D_800DD190` = `sharedData_800D8568_1_s05+0x10`, another severed alias).
+  (`D_800DD190` = `g_FireState+0x10`, another severed alias).
 
 ## NTSC-J (SLPM-86192 Rev 1/2) support (2026-07-10, commits `4af7db1c7` + `1ac340612`)
 

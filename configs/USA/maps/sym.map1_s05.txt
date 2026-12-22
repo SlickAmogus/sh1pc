@@ -9,20 +9,20 @@
 //-----------------------------------------------------------
 //--- PA: 0x001558   VA: 0x800CAAD0   subsegment: c, unk_draw
 //-----------------------------------------------------------
-sharedFunc_800CAAD0_1_s05       = 0x800CAAD0; // type:func
-sharedFunc_800CABF8_1_s05       = 0x800CABF8; // type:func
-sharedFunc_800CB040_1_s05       = 0x800CB040; // type:func
-sharedFunc_800CB884_1_s05       = 0x800CB884; // type:func
+Fire_Update       = 0x800CAAD0; // type:func
+Fire_InitSlot       = 0x800CABF8; // type:func
+Fire_Draw0       = 0x800CB040; // type:func
+Fire_Draw1       = 0x800CB884; // type:func
 
 //-----------------------------------------------------------------
 //--- PA: 0x002904   VA: 0x800CBE7C   subsegment: c, unk_draw_m1s05
 //-----------------------------------------------------------------
-sharedFunc_800CBE7C_1_s05       = 0x800CBE7C; // type:func
-sharedFunc_800CBF74_1_s05       = 0x800CBF74; // type:func
-sharedFunc_800CC618_1_s05       = 0x800CC618; // type:func
-sharedFunc_800CCDD4_1_s05       = 0x800CCDD4; // type:func
-sharedFunc_800CCE2C_1_s05       = 0x800CCE2C; // type:func
-sharedFunc_800CCF30_1_s05       = 0x800CCF30; // type:func
+Particle_DroolSpawn       = 0x800CBE7C; // type:func
+Drool_Draw0       = 0x800CBF74; // type:func
+Drool_Draw1       = 0x800CC618; // type:func
+Drool_Update       = 0x800CCDD4; // type:func
+Particle_DroolPairSpawn       = 0x800CCE2C; // type:func
+Drool_Draw2       = 0x800CCF30; // type:func
 
 //-----------------------------------------------------------
 //--- PA: 0x004074   VA: 0x800CD5EC   subsegment: c, particle
@@ -160,7 +160,7 @@ sharedData_800DFB6C_0_s00       = 0x800D5D1C; // type:s32
 sharedData_800DFB70_0_s00       = 0x800D5D20; // type:s32
 sharedData_800DFB7C_0_s00       = 0x800D5D28; // type:MapHdr_field_4C size:0x2710
 g_Effect_BloodSplats            = 0x800D8438;
-sharedData_800D8568_1_s05       = 0x800D8568;
+g_FireState       = 0x800D8568;
 g_ParticleVectors0              = 0x800D8598; // type:ParticleVectors
 g_ParticleVectors1              = 0x800D85C8; // type:ParticleVectors
 sharedData_800E0CA8_0_s00       = 0x800D85F4; // type:s32

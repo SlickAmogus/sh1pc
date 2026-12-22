@@ -207,21 +207,21 @@ void func_800D7308(void)
         case 6:
             Sfx_WithFlagsPlay(Sfx_Unk1433, &QVECTOR3(-59.2f, -1.0f, 99.5f), Q8(0.5f), SfxFlag_None);
 
-            sharedData_800DEE50_1_s01.field_0  = 0;
-            sharedData_800DEE50_1_s01.field_4  = 0x96;
-            sharedData_800DEE50_1_s01.field_A  = 0x2E1;
-            sharedData_800DEE50_1_s01.field_6  = Q12(-1.5f);
-            sharedData_800DEE50_1_s01.field_8  = Q12(-1.0f);
-            sharedData_800DEE50_1_s01.field_C  = Q12(-0.4f);
-            sharedData_800DEE50_1_s01.field_E  = 0x51;
-            sharedData_800DEE50_1_s01.field_1  = 0x20;
-            sharedData_800DEE50_1_s01.field_2  = 0;
-            sharedData_800DEE50_1_s01.field_14 = Q12(-59.2f);
-            sharedData_800DEE50_1_s01.field_18 = Q12(99.5f);
-            sharedData_800DEE50_1_s01.field_1C = Q12(3.0f);
-            sharedData_800DEE50_1_s01.field_12 = 0;
+            g_SmokeState.field_0  = 0;
+            g_SmokeState.field_4  = 0x96;
+            g_SmokeState.field_A  = 0x2E1;
+            g_SmokeState.field_6  = Q12(-1.5f);
+            g_SmokeState.field_8  = Q12(-1.0f);
+            g_SmokeState.field_C  = Q12(-0.4f);
+            g_SmokeState.field_E  = 0x51;
+            g_SmokeState.field_1  = 0x20;
+            g_SmokeState.field_2  = 0;
+            g_SmokeState.field_14 = Q12(-59.2f);
+            g_SmokeState.field_18 = Q12(99.5f);
+            g_SmokeState.field_1C = Q12(3.0f);
+            g_SmokeState.field_12 = 0;
 
-            sharedFunc_800CB7F4_1_s01();
+            Smoke_BurstSpawn();
             SysWork_StateStepIncrement(0);
 
         case 7:
