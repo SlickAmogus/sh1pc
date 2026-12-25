@@ -35,9 +35,11 @@
 #include "pc_bind_panel.h"
 #include "pc_chara_select.h"
 #include "pc_native_menu_draw.h"
-#include "pc_confirm_dialog.h"
 #include "pc_mouse_cursor.h"
 #include "pc_config.h"
+#include "pc_shader_looks.h"
+#include "pc_rt.h"
+#include <PsyX/PsyX_public.h>
 #include "lang_text.h"
 #include "pc_cheats.h"
 #include "pc_confirm_dialog.h"
@@ -65,8 +67,6 @@ extern void        PcOpt_QuickAdjust(const void* h, int dir);
 extern int         PcOpt_QuickRealtime(const void* h);
 /* options.c: rows that are not in that table. Keep in step with the identical
  * enum there -- these are indices into its switch, nothing more. */
-/* Must stay in step with the copy in options.c, which owns the label and
- * adjust for each of these. */
 enum { QO_X_SHADOW = 0, QO_X_SPEAKERS, QO_X_BGM, QO_X_SFX,
        QO_X_ASPECT, QO_X_CRTTRIM, QO_X_HFOV, QO_X_VFOV, QO_X_PAR, QO_X_VSHIFT,
        QO_X_CUTSHIFT,
@@ -88,20 +88,19 @@ enum { QO_X_SHADOW = 0, QO_X_SPEAKERS, QO_X_BGM, QO_X_SFX,
 extern const char* PcOpt_QuickExtraLabel(int which, char* buf, int bufsz);
 extern void        PcOpt_QuickExtraAdjust(int which, int dir);
 extern void        PcOpt_QuickViewReset(int mode);
-#if defined(SH_IOS) || defined(__ANDROID__)
-extern int               PcOpt_PgxpFogAskTake(void);
-extern void              PcOpt_PgxpFogAnswer(int yes);
-extern const char* const PC_PGXP_FOG_TITLE;
-extern const char* const PC_PGXP_FOG_MSG;
-#endif
 
 #define QO_X_QUICK_WEAPONS 1000
+/* Rows of the current post-process look (pc_shader_looks.h): this + row. */
+#define QO_X_SHADER 2000
 #define QO_GARBAGE  48
-#define QO_MAX_ROWS 25
-/* CONTROLS is appended last, so every existing section index -- and the "Next
- * page (X)" label baked into each table -- stays where it was. Its rows differ
- * by platform (s_page5 / s_pageControls). */
-#define QO_PAGES    7
+#define QO_MAX_ROWS 17
+#define QO_PAGES    13
+/* Every page lays out on the same row pitch -- the pitch QO_ROW_SLOTS rows
+ * would get in the full-height panel -- and the panel shrinks to its rows.
+ * Deriving the pitch from each page's own row count made the text a different
+ * size on every page and smallest on the longest ones. It has to be at least
+ * the longest page (View in Thirdperson: 11 rows). */
+#define QO_ROW_SLOTS 11
 #define QO_DD_MAX     64  /* dropdown entries cached */
 #define QO_DD_VISIBLE 8
 
@@ -112,27 +111,12 @@ extern const char* const PC_PGXP_FOG_MSG;
 /* ROW_ACTION fires from Confirm/click ONLY -- unlike every other row kind,
  * Left/Right must not trigger it, or scrolling past "Reset View Settings"
  * with the arrows would undo the player's tuning. */
-/* Defined HERE, above the row tables, because they test it: from its old
- * position further down, the #if guarding the Speaker Layout row in s_page1
- * was evaluated before the macro existed and silently kept a row mobile is
- * meant to drop. */
-#if defined(SH_IOS) || defined(__ANDROID__)
-#define QO_MOBILE 1
-#endif
-
-/* The touch LAYOUT -- short chunked pages, the full-screen panel and the
- * `-  value  +` steppers -- apart from the phone-only ROWS above. A phone
- * build always has it. The web build is one page for desktops and phones, so
- * it decides at runtime from what the page saw before main() (shell.js), and
- * keeps the desktop row tables either way: the touch rows in s_pageControls
- * have no entry in the web Options table to resolve against. Fixed for the
- * session, so the pages never re-chunk under a finger. */
-#if defined(QO_MOBILE)
-#define QO_TOUCH_UI 1
-#define qo_touch_ui() 1
-#elif defined(__EMSCRIPTEN__)
+/* The touch LAYOUT: short chunked pages, the full-screen panel and the
+ * `-  value  +` steppers. The browser build is one page for desktops and
+ * phones, so it decides at runtime from what the page saw before main()
+ * (shell.js). Fixed for the session, so the pages never re-chunk under a
+ * finger. */
 #include "web_platform.h"
-#define QO_TOUCH_UI 1
 static int qo_touch_ui(void)
 {
     static int s_touch = -1;
@@ -141,39 +125,9 @@ static int qo_touch_ui(void)
         s_touch = Web_IsTouchDevice() ? 1 : 0;
     return s_touch;
 }
-#else
-#define qo_touch_ui() 0
-#endif
 
 enum { ROW_OPT = 0, ROW_EXTRA, ROW_PAGE, ROW_CLOSE, ROW_CHEAT, ROW_ACTION };
-enum { QO_A_VIEWRESET = 0, QO_A_KEYBINDS, QO_A_TOTITLE };
-
-/* Return to the title, armed by one confirm and done by a second.
- *
- * A phone has no keyboard to quit from and no pad combo to hand (the PSX
- * reset is Select+Start held, which a touchscreen cannot hold), so ending a
- * run meant killing the app. It asks first because it is one row away from
- * ordinary settings and losing a run to a mis-tap is worse than the extra tap.
- *
- * The row index is kept, not a bare flag, so moving off the row disarms it,
- * and the arm lapses on its own: nothing stays primed while the menu sits
- * open. */
-#define QO_TOTITLE_WINDOW_MS 4000u
-static int    s_toTitleRow = -1;
-static Uint32 s_toTitleMs;
-static int    s_toTitleShown;   /* what the baked row name currently says */
-
-static int qo_totitle_live(void)
-{
-    if (s_toTitleRow < 0)
-        return 0;
-    if ((SDL_GetTicks() - s_toTitleMs) > QO_TOTITLE_WINDOW_MS)
-    {
-        s_toTitleRow = -1;
-        return 0;
-    }
-    return 1;
-}
+enum { QO_A_VIEWRESET = 0, QO_A_KEYBINDS, QO_A_SHADERRESET };
 
 typedef struct
 {
@@ -185,99 +139,116 @@ typedef struct
 } QoRowDef;
 
 #define QO_IS_VALUE_ROW(k) ((k) == ROW_OPT || (k) == ROW_EXTRA || (k) == ROW_CHEAT)
+/* A touch page has Previous and Next as two buttons, each a ROW_PAGE carrying
+ * its step in `extra`; Left/Right pass over those. The desktop's one page row
+ * leaves it 0 and adjusts like a value. */
+#define QO_ROW_TAKES_DIR(r) (QO_IS_VALUE_ROW((r)->kind) || ((r)->kind == ROW_PAGE && (r)->extra == 0))
 
-/* ROW_PAGE reuses `extra` as its step. A row that names one is a labelled
- * button: it goes where it says however it is activated, and Left/Right pass
- * over it, which is what lets Previous and Next sit on the panel together. The
- * desktop's single "Next page" leaves it 0 and keeps the value behaviour, where
- * Left goes back a page and Right goes forward. */
-#define QO_ROW_TAKES_DIR(r) (QO_IS_VALUE_ROW((r)->kind) || \
-                             ((r)->kind == ROW_PAGE && (r)->extra == 0))
+/* ROW_PAGE's label is only a placeholder: the row draws "Previous / Next" with
+ * the neighbouring pages' names, which depend on where the page sits. */
+#define QO_NAV_ROW   { ROW_PAGE,  NULL, 0, "Previous / Next" }
+#define QO_CLOSE_ROW { ROW_CLOSE, NULL, 0, "Close" }
 
-/* The row ceiling is a hard one: every baked label, value and measurement is
- * a QO_MAX_ROWS-length array indexed by row, and only the runtime-built cheat
- * pages clamp themselves to it, so a page past the ceiling is a build error
- * here rather than a row that silently never draws.
- *
- * s_page0 and s_pageControls are AT capacity on a phone. Anything
- * further on those three needs the ceiling raised, or the rows split onto
- * another page. */
-/* Graphics is two sections, as on pc-port: one page of nineteen rows was a
- * stripe per row on a desktop and, on a phone, four chunks under one title. */
-static const QoRowDef s_page0[] = {
+/* Graphics is two pages: with PGXP added, one page held more rows than the
+ * panel has slots (QO_ROW_SLOTS). The first holds what costs frame time. */
+static const QoRowDef s_pageGfx1[] = {
     { ROW_EXTRA, NULL, QO_X_CFGMODE,        "Config Mode" },
+    /* The page owns the canvas size, so the desktop's Window Mode, Resolution
+     * and Render Scale rows have nothing behind them here. */
+    { ROW_OPT,   "widescreen_mode",      0, NULL },  /* Aspect_Ratio */
     { ROW_OPT,   "texture_filter",       0, NULL },  /* Texture_Filter */
     /* Was the "Dither" step of Texture_Filter before the two rows split. */
     { ROW_OPT,   "dithering",            0, NULL },  /* Dithering */
     { ROW_OPT,   "use_pgxp",             0, NULL },  /* PGXP */
-    { ROW_EXTRA, NULL, QO_X_PGXPSNOW,       "PGXP Affects Snow" },  /* PGXP on only: qo_page0_rows */
+    { ROW_EXTRA, NULL, QO_X_PGXPSNOW,       "PGXP Affects Snow" },  /* PGXP on only: qo_gfx1_page */
     { ROW_OPT,   "msaa",                 0, NULL },  /* Antialiasing (restart) */
-#if !defined(__EMSCRIPTEN__)
-    /* The browser's PC Options pages are full and carry no Render_Scale row
-     * for this to look up; it would show as a dead "?" row. */
-    { ROW_OPT,   "render_scale",         0, NULL },
-#endif
+    { ROW_OPT,   "fps_cap",              0, NULL },  /* FPS_Limit */
+    QO_NAV_ROW,
+    QO_CLOSE_ROW,
+};
+
+static const QoRowDef s_pageGfx1b[] = {
+    /* From the first page, which the PGXP snow row filled. */
+    { ROW_OPT,   "weather_sim_hz",       0, NULL },  /* Weather_Rate: 30 or 60 Hz */
     { ROW_OPT,   "post_process",         0, NULL },
     { ROW_OPT,   "tonemap",              0, NULL },
     { ROW_OPT,   "fog_strength",         0, "Original Fog Strength" },
-    { ROW_EXTRA, NULL, QO_X_WORLDVIS,       "World Visibility" },  /* fog below 1.0 only: qo_page0_rows */
+    { ROW_EXTRA, NULL, QO_X_WORLDVIS,       "World Visibility" },  /* fog below 1.0 only: qo_gfx1b_page */
+    { ROW_EXTRA, NULL, QO_X_VOLFOG,         "Volumetric Fog" },  /* where it can run: qo_gfx1b_page */
+    { ROW_EXTRA, NULL, QO_X_VOLFOGDENS,     "Volumetric Fog Intensity" },
+    { ROW_EXTRA, NULL, QO_X_VOLFOGWAKE,     "Harry Parts the Fog" },  /* fog on only */
+    { ROW_EXTRA, NULL, QO_X_VOLFOGNIGHT,    "Volumetric Fog at Night" },  /* fog on only: qo_gfx1b_page */
+    { ROW_EXTRA, NULL, QO_X_VOLFOGNDENS,    "Night Fog Intensity" },      /* and night on */
     { ROW_OPT,   "bullet_decals",        0, NULL },
     { ROW_OPT,   "hd_font",              0, NULL },
     { ROW_OPT,   "builtin_hires",        0, "Load Built-in Materials" },
     { ROW_EXTRA, NULL, QO_X_FACEANIM,       "Character Face Animation" },
-    /* Frame cap, beside Weather_Rate for the same reason the Options menu puts
-     * them together: both decide how fast the world ticks. */
-    { ROW_OPT,   "fps_cap",              0, NULL },  /* FPS_Limit */
-    { ROW_OPT,   "weather_sim_hz",       0, NULL },  /* Weather_Rate: 30 or 60 Hz */
-    { ROW_PAGE,  NULL, 0,                   "Next page  (Graphics 2)" },
-    { ROW_CLOSE, NULL, 0,                   "Close" },
+    QO_NAV_ROW,
+    QO_CLOSE_ROW,
 };
 
-/* Simple mode: the Graphics section is the quality presets and the few
- * settings a preset leaves to the player. */
-static const QoRowDef s_page0Simple[] = {
+/* Simple mode: the launcher's quality presets own the graphics settings, so
+ * the two graphics pages are this one and the Lighting page is skipped. */
+static const QoRowDef s_pageGfxSimple[] = {
     { ROW_EXTRA, NULL, QO_X_CFGMODE,        "Config Mode" },
     { ROW_EXTRA, NULL, QO_X_PRESET,         "Quality" },
-#if defined(__EMSCRIPTEN__)
     { ROW_OPT,   "widescreen_mode",      0, NULL },  /* Aspect_Ratio */
-#endif
-    { ROW_OPT,   "render_scale",         0, NULL },
     { ROW_EXTRA, NULL, QO_X_SDITHER,        "Dithering" },
     { ROW_OPT,   "post_process",         0, NULL },
     { ROW_OPT,   "tonemap",              0, NULL },
-    /* The presets set the fog but leave it to the player to change. */
-    { ROW_OPT,   "fog_strength",         0, "Original Fog Strength" },
-    { ROW_EXTRA, NULL, QO_X_WORLDVIS,       "World Visibility" },  /* fog below 1.0 only: qo_page0_rows */
     { ROW_EXTRA, NULL, QO_X_FACEANIM,       "Character Face Animation" },
-    { ROW_PAGE,  NULL, 0,                   "Next page  (Graphics 2)" },
-    { ROW_CLOSE, NULL, 0,                   "Close" },
+    QO_NAV_ROW,
+    QO_CLOSE_ROW,
 };
 
-_Static_assert(sizeof(s_page0) / sizeof(s_page0[0]) <= QO_MAX_ROWS,
-               "s_page0 exceeds QO_MAX_ROWS; raise the ceiling or split the page");
+/* Simple mode's second graphics page: the fog, which the presets set but
+ * leave the player to change. */
+static const QoRowDef s_pageFogSimple[] = {
+    { ROW_OPT,   "fog_strength",         0, "Original Fog Strength" },
+    { ROW_EXTRA, NULL, QO_X_WORLDVIS,       "World Visibility" },
+    { ROW_EXTRA, NULL, QO_X_VOLFOG,         "Volumetric Fog" },
+    { ROW_EXTRA, NULL, QO_X_VOLFOGDENS,     "Volumetric Fog Intensity" },
+    { ROW_EXTRA, NULL, QO_X_VOLFOGWAKE,     "Harry Parts the Fog" },  /* fog on only */
+    { ROW_EXTRA, NULL, QO_X_VOLFOGNIGHT,    "Volumetric Fog at Night" },
+    { ROW_EXTRA, NULL, QO_X_VOLFOGNDENS,    "Night Fog Intensity" },
+    QO_NAV_ROW,
+    QO_CLOSE_ROW,
+};
 
 static const QoRowDef s_pageGfx2[] = {
     { ROW_OPT,   "flashlight_mode",      0, NULL },
     { ROW_OPT,   "flashlight_intensity", 0, NULL },
     { ROW_OPT,   "flashlight_size",      0, NULL },
     { ROW_EXTRA, NULL, QO_X_FLASHAIM,       "Flashlight Follows Aim" },
-    { ROW_EXTRA, NULL, QO_X_SHADOW,         "Shadow Resolution" },
-    /* The Alessa/Lisa soft focus. Quick menu only: the PC Options graphics
-     * page is at its row limit, and this is a look you judge by watching it. */
-    { ROW_EXTRA, NULL, QO_X_DREAMBLUR,      "Dream Blur" },
+    { ROW_EXTRA, NULL, QO_X_SHADOW,        "Shadow Resolution" },
+    { ROW_EXTRA, NULL, QO_X_DREAMBLUR,      "Dream Blur" },  /* not in the PC Options table: that page is full */
     { ROW_EXTRA, NULL, QO_X_DREAMSTR,       "Dream Blur Strength" },
     { ROW_EXTRA, NULL, QO_X_CHARALIGHT,     "Addon Character Lighting" },
     { ROW_EXTRA, NULL, QO_X_PPLIGHT,        "Per-Pixel Lighting" },
     { ROW_EXTRA, NULL, QO_X_HEROLIGHT,      "Hero Light" },
     { ROW_EXTRA, NULL, QO_X_HEROLIGHTFL,    "Hero Light with Flashlight" },
-    { ROW_PAGE,  NULL, 0,                   "Next page  (HUD & Audio)" },
-    { ROW_CLOSE, NULL, 0,                   "Close" },
+    QO_NAV_ROW,
+    QO_CLOSE_ROW,
 };
 
-_Static_assert(sizeof(s_pageGfx2) / sizeof(s_pageGfx2[0]) <= QO_MAX_ROWS,
-               "s_pageGfx2 exceeds QO_MAX_ROWS; raise the ceiling or split the page");
+/* Ray tracing: the switch, and under it what it traces. The page exists only
+ * where the GPU traces rays (qo_page_step); qo_rt_page drops the rows the
+ * switch or an effect being off leaves without meaning. */
+static const QoRowDef s_pageRt[] = {
+    { ROW_OPT,   "ray_tracing",          0, "Ray Tracing" },
+    { ROW_OPT,   "rt_quality",           0, "Quality" },
+    { ROW_OPT,   "rt_shadows",           0, "Shadows" },
+    { ROW_OPT,   "rt_reflections",       0, "Reflections" },
+    { ROW_OPT,   "rt_ao",                0, "Ambient Occlusion" },
+    { ROW_OPT,   "rt_ao_strength",       0, "Occlusion Strength" },
+    { ROW_OPT,   "rt_gi",                0, "Bounce Light" },
+    { ROW_OPT,   "rt_gi_strength",       0, "Bounce Strength" },
+    { ROW_EXTRA, NULL, QO_X_RTDENOISE,      "Frame Blending" },
+    QO_NAV_ROW,
+    QO_CLOSE_ROW,
+};
 
-static const QoRowDef s_page1[] = {
+static const QoRowDef s_pageHud[] = {
     { ROW_OPT,   "minimap",              0, NULL },
     { ROW_OPT,   "minimap_scale",        0, NULL },
     { ROW_OPT,   "minimap_corner",       0, NULL },
@@ -292,37 +263,24 @@ static const QoRowDef s_page1[] = {
     { ROW_EXTRA, NULL, QO_X_AMMOCOUNTER,     "Ammo Counter" },
     { ROW_OPT,   "low_health_glow",      0, NULL },
     { ROW_EXTRA, NULL, QO_X_LETTERBOX,       "Cutscene Letterbox" },
-/* Not on mobile: it would not do anything. PsyX_SPUAL_SetOutputMode is an
- * empty stub on the software backend and GetOutputMode always answers
- * stereo -- the only surround path for the software SPU is audio_spatial,
- * which IS OpenAL placement, and there is no OpenAL on either mobile target
- * (PsyX_SPUSpatial.cpp is not even compiled there). Cycling the row would
- * write a config value, redraw a new label, and change nothing you can
- * hear, which is worse than not offering it. */
-#if defined(QO_MOBILE)
-    /* In the layout row's place: which software SPU renders the mix. That IS
-     * the audio choice worth having here -- a phone is two channels, and the
-     * layout row could not change them anyway (see above). */
-    { ROW_EXTRA, NULL, QO_X_SPU,            "Sound Engine (restart)" },
-#else
+    QO_NAV_ROW,
+    QO_CLOSE_ROW,
+};
+
+static const QoRowDef s_pageAudio[] = {
     { ROW_EXTRA, NULL, QO_X_SPEAKERS,       "Speaker Layout" },
-#endif
     { ROW_EXTRA, NULL, QO_X_BGM,            "Music Volume" },
     { ROW_EXTRA, NULL, QO_X_SFX,            "Effects Volume" },
     { ROW_OPT,   "fmv_volume",           0, NULL },
     { ROW_EXTRA, NULL, QO_X_LINEGAP,        "Dialog Pause" },
-    { ROW_PAGE,  NULL, 0,                   "Next page  (View)" },
-    { ROW_CLOSE, NULL, 0,                   "Close" },
+    QO_NAV_ROW,
+    QO_CLOSE_ROW,
 };
 
-_Static_assert(sizeof(s_page1) / sizeof(s_page1[0]) <= QO_MAX_ROWS,
-               "s_page1 exceeds QO_MAX_ROWS; raise the ceiling or split the page");
-
-#if !defined(QO_MOBILE)
-/* Controls: the keybind panel (the same one as Options > Controller Config),
- * then the control settings that apply live. Phones use s_pageControls. */
-static const QoRowDef s_page5[] = {
-    { ROW_ACTION, NULL, QO_A_KEYBINDS,       "Edit Keybinds" },
+/* Controls: the control settings that apply live, then the keybind panel (the
+ * same one as Options > Controller Config). The action sits centred at the
+ * bottom, where Reset View Settings sits on the View page. */
+static const QoRowDef s_pageControls[] = {
     { ROW_OPT,   "control_2d",             0, NULL },
     { ROW_EXTRA, NULL, QO_X_TURN2D,          "2D Turn Speed" },  /* 2D on, snap off: qo_controls_page */
     { ROW_EXTRA, NULL, QO_X_TURN2DSMOOTH,    "2D Turn Smoothing" },
@@ -333,15 +291,12 @@ static const QoRowDef s_page5[] = {
     { ROW_OPT,   "aim_assist",             0, NULL },
     { ROW_EXTRA, NULL, QO_X_QUICK_WEAPONS, "Quick Weapon Switching" },
     { ROW_EXTRA, NULL, QO_X_DPADMOVE,        "Disable D-pad for Movement" },
-    { ROW_EXTRA, NULL, QO_X_BUTTONSPRINT,    "Always use button based sprinting" },
     { ROW_EXTRA, NULL, QO_X_AUTORELOAD,      "Auto Reload" },
-    { ROW_PAGE,  NULL, 0,                   "Next page  (Graphics)" },
-    { ROW_CLOSE, NULL, 0,                   "Close" },
+    { ROW_EXTRA, NULL, QO_X_BUTTONSPRINT,    "Always use button based sprinting" },
+    { ROW_ACTION, NULL, QO_A_KEYBINDS,       "Edit Keybinds" },
+    QO_NAV_ROW,
+    QO_CLOSE_ROW,
 };
-
-_Static_assert(sizeof(s_page5) / sizeof(s_page5[0]) <= QO_MAX_ROWS,
-               "s_page5 exceeds QO_MAX_ROWS; raise the ceiling or split the page");
-#endif
 
 /* View & Aspect, in two shapes.
  *
@@ -363,12 +318,9 @@ static const QoRowDef s_page2Simple[] = {
     { ROW_EXTRA,  NULL, QO_X_CUTSHIFT,     "Cutscene Shift" },
     { ROW_EXTRA,  NULL, QO_X_CUTHSHIFT,    "Cutscene H. Shift" },
     { ROW_ACTION, NULL, QO_A_VIEWRESET,    "Reset View Settings" },
-    { ROW_PAGE,   NULL, 0,                 "Next page  (Cheats)" },
-    { ROW_CLOSE,  NULL, 0,                 "Close" },
+    QO_NAV_ROW,
+    QO_CLOSE_ROW,
 };
-
-_Static_assert(sizeof(s_page2Simple) / sizeof(s_page2Simple[0]) <= QO_MAX_ROWS,
-               "s_page2Simple exceeds QO_MAX_ROWS; raise the ceiling or split the page");
 
 static const QoRowDef s_page2Advanced[] = {
     { ROW_EXTRA,  NULL, QO_X_ASPECT,       "Control Type" },
@@ -380,12 +332,9 @@ static const QoRowDef s_page2Advanced[] = {
     { ROW_EXTRA,  NULL, QO_X_CUTHSHIFT,    "Cutscene H. Shift" },
     { ROW_EXTRA,  NULL, QO_X_PAR,          "Pixel Aspect" },
     { ROW_ACTION, NULL, QO_A_VIEWRESET,    "Reset View Settings" },
-    { ROW_PAGE,   NULL, 0,                 "Next page  (Cheats)" },
-    { ROW_CLOSE,  NULL, 0,                 "Close" },
+    QO_NAV_ROW,
+    QO_CLOSE_ROW,
 };
-
-_Static_assert(sizeof(s_page2Advanced) / sizeof(s_page2Advanced[0]) <= QO_MAX_ROWS,
-               "s_page2Advanced exceeds QO_MAX_ROWS; raise the ceiling or split the page");
 
 /* Thirdperson, OTS and Firstperson shapes. The classic aspect/pixel knobs are
  * meaningless for the dynamic cameras -- they follow Harry in 3D -- so each shows
@@ -405,12 +354,9 @@ static const QoRowDef s_page2Tps[] = {
     { ROW_EXTRA,  NULL, QO_X_CUTSHIFT,     "Cutscene Shift" },
     { ROW_EXTRA,  NULL, QO_X_CUTHSHIFT,    "Cutscene H. Shift" },
     { ROW_ACTION, NULL, QO_A_VIEWRESET,    "Reset View Settings" },
-    { ROW_PAGE,   NULL, 0,                 "Next page  (Cheats)" },
-    { ROW_CLOSE,  NULL, 0,                 "Close" },
+    QO_NAV_ROW,
+    QO_CLOSE_ROW,
 };
-
-_Static_assert(sizeof(s_page2Tps) / sizeof(s_page2Tps[0]) <= QO_MAX_ROWS,
-               "s_page2Tps exceeds QO_MAX_ROWS; raise the ceiling or split the page");
 
 static const QoRowDef s_page2Ots[] = {
     { ROW_EXTRA,  NULL, QO_X_OTSFOV,       "FOV" },
@@ -423,12 +369,9 @@ static const QoRowDef s_page2Ots[] = {
     { ROW_EXTRA,  NULL, QO_X_CUTSHIFT,     "Cutscene Shift" },
     { ROW_EXTRA,  NULL, QO_X_CUTHSHIFT,    "Cutscene H. Shift" },
     { ROW_ACTION, NULL, QO_A_VIEWRESET,    "Reset View Settings" },
-    { ROW_PAGE,   NULL, 0,                 "Next page  (Cheats)" },
-    { ROW_CLOSE,  NULL, 0,                 "Close" },
+    QO_NAV_ROW,
+    QO_CLOSE_ROW,
 };
-
-_Static_assert(sizeof(s_page2Ots) / sizeof(s_page2Ots[0]) <= QO_MAX_ROWS,
-               "s_page2Ots exceeds QO_MAX_ROWS; raise the ceiling or split the page");
 
 static const QoRowDef s_page2Fps[] = {
     { ROW_EXTRA,  NULL, QO_X_FPSFOV,       "FOV" },
@@ -439,12 +382,9 @@ static const QoRowDef s_page2Fps[] = {
     { ROW_EXTRA,  NULL, QO_X_CUTSHIFT,     "Cutscene Shift" },
     { ROW_EXTRA,  NULL, QO_X_CUTHSHIFT,    "Cutscene H. Shift" },
     { ROW_ACTION, NULL, QO_A_VIEWRESET,    "Reset View Settings" },
-    { ROW_PAGE,   NULL, 0,                 "Next page  (Cheats)" },
-    { ROW_CLOSE,  NULL, 0,                 "Close" },
+    QO_NAV_ROW,
+    QO_CLOSE_ROW,
 };
-
-_Static_assert(sizeof(s_page2Fps) / sizeof(s_page2Fps[0]) <= QO_MAX_ROWS,
-               "s_page2Fps exceeds QO_MAX_ROWS; raise the ceiling or split the page");
 
 /* Set when the row SET changes under the cached text (a Control Type switch, a
  * reset that flips it back, or the active camera changing while the page is up).
@@ -509,209 +449,264 @@ static const QoRowDef* qo_view_page(int* count)
     return s_page2Simple;
 }
 
-/* Pages 2/3 mirror pc_cheats.c's tables, built on first use. */
-static QoRowDef s_cheatRows[2][QO_MAX_ROWS];
-static int      s_cheatRowCount[2];
+/* The Cheats and Debug pages mirror pc_cheats.c's tables, each split in two:
+ * the settings, then the one-shot actions. Split by row kind rather than by
+ * index so a row added to either table lands on the right half by itself.
+ * ROW_CHEAT.extra stays the TABLE index, which is what Pc_Cheats_* takes. */
+static QoRowDef s_cheatRows[2][2][QO_MAX_ROWS];
+static int      s_cheatRowCount[2][2];
 
-static const QoRowDef* qo_cheat_page(int cpage, const char* nextLabel, int* count)
+static const QoRowDef* qo_cheat_page(int cpage, int actions, int* count)
 {
-    if (s_cheatRowCount[cpage] == 0)
+    if (s_cheatRowCount[cpage][actions] == 0)
     {
+        QoRowDef* out = s_cheatRows[cpage][actions];
         int n = Pc_Cheats_Count(cpage), i, k = 0;
-        if (n > QO_MAX_ROWS - 2) n = QO_MAX_ROWS - 2;
-        for (i = 0; i < n; i++)
+        for (i = 0; i < n && k < QO_MAX_ROWS - 2; i++)
         {
-            s_cheatRows[cpage][k].kind  = ROW_CHEAT;
-            s_cheatRows[cpage][k].key   = NULL;
-            s_cheatRows[cpage][k].extra = i;
-            s_cheatRows[cpage][k].label = NULL;
-            s_cheatRows[cpage][k].cpage = cpage;
+            if ((Pc_Cheats_IsAction(cpage, i) != 0) != (actions != 0))
+                continue;
+            out[k].kind  = ROW_CHEAT;
+            out[k].key   = NULL;
+            out[k].extra = i;
+            out[k].label = NULL;
+            out[k].cpage = cpage;
             k++;
         }
-        s_cheatRows[cpage][k].kind = ROW_PAGE;  s_cheatRows[cpage][k].label = nextLabel; k++;
-        s_cheatRows[cpage][k].kind = ROW_CLOSE; s_cheatRows[cpage][k].label = "Close";   k++;
-        s_cheatRowCount[cpage] = k;
+        out[k].kind = ROW_PAGE;  out[k].label = "Previous / Next"; k++;
+        out[k].kind = ROW_CLOSE; out[k].label = "Close";           k++;
+        s_cheatRowCount[cpage][actions] = k;
     }
-    *count = s_cheatRowCount[cpage];
-    return s_cheatRows[cpage];
+    *count = s_cheatRowCount[cpage][actions];
+    return s_cheatRows[cpage][actions];
 }
 
-/* The desktop pages, which stay the source of truth for WHAT is offered and in
- * what order. Mobile re-chunks these rather than keeping a second set of tables
- * that would drift. */
-#if defined(QO_MOBILE)
-/* The Controls section on a phone, in place of the desktop's s_page5, and the
- * one the comment on the old Touch_Style row wished for.
- *
- * Touch_Style sat on Graphics as an admitted compromise and 2D_Controls was not
- * in the quick menu at all -- it lived only in the full options menu, which is
- * the wrong place for a setting you want to flip mid-room to feel the
- * difference. Neither is a graphics setting. All of these apply live. */
-static const QoRowDef s_pageControls[] = {
-    /* The controls panel, controller columns only on a phone. With no
-     * controller connected it shows a toast instead of opening. */
-    { ROW_ACTION, NULL, QO_A_KEYBINDS,         "Controller Config" },
-    /* The eye button's cycle, both ways, for anyone who would rather pick. */
-    { ROW_EXTRA, NULL, QO_X_CAMSTYLE,         "Camera Mode" },
-    { ROW_EXTRA, NULL, QO_X_OTSSIDE,          "OTS Shoulder" },
-    /* Which pad drives the game when a TV remote or a second pad is also
-     * connected. Saved, so it is the default next launch too. */
-    { ROW_OPT,   "preferred_controller",   0, "Controller" },
-    { ROW_OPT,   "touch_style",            0, NULL },  /* Context, Context_Fixed or Gamepad */
-    { ROW_OPT,   "control_2d",             0, NULL },  /* screen-relative movement */
-    { ROW_OPT,   "touch_controls",         0, NULL },  /* Automatic / On / Off */
-    { ROW_OPT,   "touch_look_sensitivity", 0, NULL },
-    { ROW_OPT,   "one_button_combat",      0, NULL },
-    /* The pad rows the Options menu's Controls page carries on a phone, for
-     * anyone who has paired a controller. */
-    { ROW_OPT,   "controller_sensitivity", 0, NULL },
-    { ROW_OPT,   "invert_controller_y",    0, NULL },
-    /* Frees the pad's D-pad to be bound to actions instead. Gameplay only, and
-     * the touch overlay's own D-pad bits are merged after the controller read,
-     * so the Gamepad style still navigates menus with it. */
-    { ROW_EXTRA, NULL, QO_X_DPADMOVE,         "Disable D-pad for Movement" },
-    { ROW_EXTRA, NULL, QO_X_BUTTONSPRINT,     "Always use button based sprinting" },
-    { ROW_OPT,   "touch_quicksave_buttons", 0, "Quick Save/Load Buttons" },
-    /* Asks before it acts; see QO_A_TOTITLE. */
-    { ROW_ACTION, NULL, QO_A_TOTITLE,         "Return to Main Menu" },
-    { ROW_PAGE,  NULL, 0,                     "Next page  (Graphics)" },
-    { ROW_CLOSE, NULL, 0,                     "Close" },
-};
-
-_Static_assert(sizeof(s_pageControls) / sizeof(s_pageControls[0]) <= QO_MAX_ROWS,
-               "s_pageControls exceeds QO_MAX_ROWS; raise the ceiling or split the page");
-#endif
-
 /* World Visibility only exists below fog 1.0, where the fog plane no longer
- * ends the view, so the page drops the row otherwise. Filtered here, before
- * the mobile chunker, so the phone pages are cut from the same list. */
-static const QoRowDef* qo_page0_rows(int* count)
+ * ends the view, or where the volumetric fog can stand in for that fog (then
+ * at any strength), and the volumetric fog only where the renderer can draw it,
+ * so the page drops those rows otherwise. Where the fog goes beyond the
+ * daytime streets (indoors, dark maps) only matters with it on. */
+static const QoRowDef* qo_fog_rows(const QoRowDef* src, int srcCount, QoRowDef* s_rows, int* count)
 {
-    static QoRowDef s_noWv[sizeof(s_page0) / sizeof(s_page0[0])];
-    static int      s_noWvCount = 0, s_lastShow = -1;
-    extern int      g_PsxUsePgxp;
-    /* bit 0: World Visibility shows (fog below 1.0); bit 1: PGXP Affects Snow shows (PGXP on). */
-    int             show = (g_PcConfig.fogStrength < 1.0f ? 1 : 0) | (g_PsxUsePgxp ? 2 : 0);
-    static int      s_builtFor = -1;
-    int             i;
+    static int      s_lastShape = -1;
+    const int       vf    = SH_VOLFOG && PsyX_VolFog_Supported();
+    const int       wv    = g_PcConfig.fogStrength < 1.0f || vf;
+    const int       vfOn  = vf && g_PcConfig.volFog;
+    /* The Simple and Advanced fog pages share this shape and the page number. */
+    const int       shape = wv | (vf << 1) | (vfOn << 2) | ((g_PcConfig.volFogNight != 0) << 3) |
+                            ((src == s_pageFogSimple) << 4);
+    int             i, n = 0;
 
+    for (i = 0; i < srcCount; i++)
     {
-        static int s_lastSimple = -1;
-        if (g_PcConfig.simpleMode != s_lastSimple)
-        {
-            s_lastSimple    = g_PcConfig.simpleMode;
-            s_viewRowsDirty = 1;
-        }
-        if (g_PcConfig.simpleMode)
-        {
-            static QoRowDef s_simple[sizeof(s_page0Simple) / sizeof(s_page0Simple[0])];
-            static int      s_simpleWv = -1;
-            int             n = 0;
+        const QoRowDef* r = &src[i];
 
-            if ((show & 1) != s_simpleWv)
-            {
-                s_simpleWv      = show & 1;
-                s_viewRowsDirty = 1;
-            }
-            for (i = 0; i < (int)(sizeof(s_page0Simple) / sizeof(s_page0Simple[0])); i++)
-                if (!(s_page0Simple[i].kind == ROW_EXTRA && s_page0Simple[i].extra == QO_X_WORLDVIS && !(show & 1)))
-                    s_simple[n++] = s_page0Simple[i];
-            *count = n;
-            return s_simple;
-        }
+        if (r->kind == ROW_EXTRA && r->extra == QO_X_WORLDVIS && !wv)
+            continue;
+        if (r->kind == ROW_EXTRA && (r->extra == QO_X_VOLFOG || r->extra == QO_X_VOLFOGDENS) && !vf)
+            continue;
+        if (r->kind == ROW_EXTRA && (r->extra == QO_X_VOLFOGNIGHT || r->extra == QO_X_VOLFOGNDENS ||
+                                     r->extra == QO_X_VOLFOGWAKE) && !vfOn)
+            continue;
+        if (r->kind == ROW_EXTRA && r->extra == QO_X_VOLFOGNDENS && !g_PcConfig.volFogNight)
+            continue;
+        s_rows[n++] = *r;
+    }
+    if (shape != s_lastShape)
+    {
+        s_lastShape     = shape;
+        s_viewRowsDirty = 1;
+    }
+    *count = n;
+    return s_rows;
+}
+
+static const QoRowDef* qo_gfx1b_page(int* count)
+{
+    static QoRowDef s_rows[sizeof(s_pageGfx1b) / sizeof(s_pageGfx1b[0])];
+    static QoRowDef s_simple[sizeof(s_pageFogSimple) / sizeof(s_pageFogSimple[0])];
+
+    if (g_PcConfig.simpleMode)
+        return qo_fog_rows(s_pageFogSimple, (int)(sizeof(s_pageFogSimple) / sizeof(s_pageFogSimple[0])), s_simple, count);
+    return qo_fog_rows(s_pageGfx1b, (int)(sizeof(s_pageGfx1b) / sizeof(s_pageGfx1b[0])), s_rows, count);
+}
+
+static int qo_held_step(void);
+
+/* The 2D turn rows only do something under 2D control. */
+static const QoRowDef* qo_controls_page(int* count)
+{
+    static QoRowDef s_rows[sizeof(s_pageControls) / sizeof(s_pageControls[0])];
+    static int      s_lastShow = -1;
+    const int       show = g_PcConfig.control2d;
+    int             i, n = 0;
+
+    for (i = 0; i < (int)(sizeof(s_pageControls) / sizeof(s_pageControls[0])); i++)
+    {
+        if (s_pageControls[i].kind == ROW_EXTRA &&
+            (s_pageControls[i].extra == QO_X_TURN2D || s_pageControls[i].extra == QO_X_TURN2DSMOOTH) && !show)
+            continue;
+        s_rows[n++] = s_pageControls[i];
     }
     if (show != s_lastShow)
     {
         s_lastShow      = show;
         s_viewRowsDirty = 1;
     }
-    if (show == 3)
+    *count = n;
+    return s_rows;
+}
+
+/* PGXP Affects Snow means nothing with PGXP off, so the page drops the row then. */
+static const QoRowDef* qo_gfx1_page(int* count)
+{
+    extern int      g_PsxUsePgxp;
+    static QoRowDef s_noSnow[sizeof(s_pageGfx1) / sizeof(s_pageGfx1[0])];
+    static int      s_noSnowCount = 0, s_lastShow = -1;
+    int             show = g_PsxUsePgxp != 0;
+    int             i;
+
+    if (show != s_lastShow)
     {
-        *count = (int)(sizeof(s_page0) / sizeof(s_page0[0]));
-        return s_page0;
+        s_lastShow      = show;
+        s_viewRowsDirty = 1;
     }
-    if (s_builtFor != show)
+    if (show)
     {
-        s_builtFor  = show;
-        s_noWvCount = 0;
-        for (i = 0; i < (int)(sizeof(s_page0) / sizeof(s_page0[0])); i++)
+        *count = (int)(sizeof(s_pageGfx1) / sizeof(s_pageGfx1[0]));
+        return s_pageGfx1;
+    }
+    if (s_noSnowCount == 0)
+    {
+        for (i = 0; i < (int)(sizeof(s_pageGfx1) / sizeof(s_pageGfx1[0])); i++)
+            if (!(s_pageGfx1[i].kind == ROW_EXTRA && s_pageGfx1[i].extra == QO_X_PGXPSNOW))
+                s_noSnow[s_noSnowCount++] = s_pageGfx1[i];
+    }
+    *count = s_noSnowCount;
+    return s_noSnow;
+}
+
+static const QoRowDef* qo_rt_page(int* count)
+{
+    static QoRowDef rows[sizeof(s_pageRt) / sizeof(s_pageRt[0])];
+    static int      s_lastShape = -1;
+    const int       shape = (g_PcConfig.rayTracing ? 1 : 0) | (g_PcConfig.rtAo ? 2 : 0) | (g_PcConfig.rtGi ? 4 : 0);
+    int             i, n = 0;
+
+    for (i = 0; i < (int)(sizeof(s_pageRt) / sizeof(s_pageRt[0])); i++)
+    {
+        const QoRowDef* r      = &s_pageRt[i];
+        const int       master = r->kind == ROW_OPT && strcmp(r->key, "ray_tracing") == 0;
+
+        if (QO_IS_VALUE_ROW(r->kind) && !master)
         {
-            if (s_page0[i].kind == ROW_EXTRA && s_page0[i].extra == QO_X_WORLDVIS && !(show & 1))
+            if (!g_PcConfig.rayTracing)
                 continue;
-            if (s_page0[i].kind == ROW_EXTRA && s_page0[i].extra == QO_X_PGXPSNOW && !(show & 2))
+            if (r->key && strcmp(r->key, "rt_ao_strength") == 0 && !g_PcConfig.rtAo)
                 continue;
-            s_noWv[s_noWvCount++] = s_page0[i];
+            if (r->key && strcmp(r->key, "rt_gi_strength") == 0 && !g_PcConfig.rtGi)
+                continue;
         }
+        rows[n++] = *r;
     }
-    *count = s_noWvCount;
-    return s_noWv;
+    if (shape != s_lastShape)
+    {
+        s_lastShape     = shape;
+        s_viewRowsDirty = 1;
+    }
+    *count = n;
+    return rows;
+}
+
+/* The look (CRT and VHS one entry each, with their type below), then the rows
+ * its preset offers: scanline resolution and its own settings. */
+static const QoRowDef* qo_post_page(int* count)
+{
+    static QoRowDef s_rows[PC_SHADER_ROWS + 3];
+    static int      s_lastShape = -1;
+    int             n = 0, shape = g_PcConfig.postProcess, i, any = 0;
+
+    for (i = 0; i < PC_SHADER_ROWS; i++)
+    {
+        const char* name = PcShaderLooks_RowName(i);
+
+        shape = shape * 3 + (name != NULL);
+        if (!name)
+            continue;
+        s_rows[n++] = (QoRowDef){ ROW_EXTRA, NULL, QO_X_SHADER + i, name };
+        any |= i >= 2;
+    }
+    if (any)
+        s_rows[n++] = (QoRowDef){ ROW_ACTION, NULL, QO_A_SHADERRESET, "Reset Effect Settings" };
+    s_rows[n++] = (QoRowDef)QO_NAV_ROW;
+    s_rows[n++] = (QoRowDef)QO_CLOSE_ROW;
+    if (shape != s_lastShape)
+    {
+        s_lastShape     = shape;
+        s_viewRowsDirty = 1;
+    }
+    *count = n;
+    return s_rows;
+}
+
+enum { QO_PG_GFX1 = 0, QO_PG_GFX1B, QO_PG_POST, QO_PG_GFX2, QO_PG_RT, QO_PG_HUD, QO_PG_AUDIO, QO_PG_VIEW,
+       QO_PG_CHEATS1, QO_PG_CHEATS2, QO_PG_DEBUG1, QO_PG_DEBUG2, QO_PG_CONTROLS };
+
+#define QO_TABLE(t) (*count = (int)(sizeof(t) / sizeof((t)[0])), (t))
+
+/* Pages with nothing to offer right now. */
+static int qo_section_hidden(int sec)
+{
+    return (g_PcConfig.simpleMode && (sec == QO_PG_GFX2 || sec == QO_PG_RT)) ||
+           (sec == QO_PG_RT && !Pc_Rt_Available());
 }
 
 static const QoRowDef* qo_section_rows(int page, int* count)
 {
-#if defined(QO_MOBILE)
-    if (page == 6) { *count = (int)(sizeof(s_pageControls) / sizeof(s_pageControls[0])); return s_pageControls; }
-#else
-    if (page == 6) { *count = (int)(sizeof(s_page5) / sizeof(s_page5[0])); return s_page5; }
-#endif
-    if (page == 1) { *count = (int)(sizeof(s_pageGfx2) / sizeof(s_pageGfx2[0])); return s_pageGfx2; }
-    if (page == 2) { *count = (int)(sizeof(s_page1) / sizeof(s_page1[0])); return s_page1; }
-    if (page == 3) return qo_view_page(count);
-    if (page == 4) return qo_cheat_page(PC_CHEATS_PAGE_CHEATS, "Next page  (Debug)",    count);
-    if (page == 5) return qo_cheat_page(PC_CHEATS_PAGE_DEBUG,  "Next page  (Controls)", count);
-    return qo_page0_rows(count);
+    if (g_PcConfig.simpleMode && page == QO_PG_GFX1)
+        return QO_TABLE(s_pageGfxSimple);
+    switch (page)
+    {
+        case QO_PG_GFX1:     return qo_gfx1_page(count);
+        case QO_PG_GFX1B:    return qo_gfx1b_page(count);
+        case QO_PG_POST:     return qo_post_page(count);
+        case QO_PG_GFX2:     return QO_TABLE(s_pageGfx2);
+        case QO_PG_RT:       return qo_rt_page(count);
+        case QO_PG_HUD:      return QO_TABLE(s_pageHud);
+        case QO_PG_AUDIO:    return QO_TABLE(s_pageAudio);
+        case QO_PG_VIEW:     return qo_view_page(count);
+        case QO_PG_CHEATS1:  return qo_cheat_page(PC_CHEATS_PAGE_CHEATS, 0, count);
+        case QO_PG_CHEATS2:  return qo_cheat_page(PC_CHEATS_PAGE_CHEATS, 1, count);
+        case QO_PG_DEBUG1:   return qo_cheat_page(PC_CHEATS_PAGE_DEBUG,  0, count);
+        case QO_PG_DEBUG2:   return qo_cheat_page(PC_CHEATS_PAGE_DEBUG,  1, count);
+        case QO_PG_CONTROLS: return qo_controls_page(count);
+        default:             return QO_TABLE(s_pageGfx1);
+    }
 }
 
-static const char* const s_pageTitles[QO_PAGES] = {
-    "QUICK OPTIONS  -  GRAPHICS 1", "QUICK OPTIONS  -  GRAPHICS 2",
-    "QUICK OPTIONS  -  HUD & AUDIO",
-    "QUICK OPTIONS  -  VIEW & ASPECT",
-    "QUICK OPTIONS  -  CHEATS",   "QUICK OPTIONS  -  DEBUG",
-    "QUICK OPTIONS  -  CONTROLS" };
-
-/* The same seven, without the prefix: the navigation row names the neighbouring
- * pages and the title builds itself from one. Parallel to s_pageTitles. */
+/* The title, and the Previous / Next row's destinations. No slashes in these:
+ * the row already separates its two destinations with one. */
 static const char* const s_pageNames[QO_PAGES] = {
-    "GRAPHICS 1", "GRAPHICS 2", "HUD & AUDIO", "VIEW & ASPECT", "CHEATS", "DEBUG", "CONTROLS" };
+    "Graphics", "Graphics 2", "Post-Processing", "Lighting & Effects", "Ray Tracing", "HUD", "Audio", "View",
+    "Cheats", "Cheat Actions", "Debug", "Debug Actions", "Controls" };
 
-/* The View section's index here. pc-port numbers ten fixed pages and has its
- * own enum for this; these seven sections are chunked per platform instead. */
-#define QO_PG_VIEW 3
-
-/* ------------------------------------------------------------------ */
-/* Mobile pagination                                                   */
-/* ------------------------------------------------------------------ */
-/* A desktop page carries up to fourteen rows. Divided into a phone-height
- * panel that is a ~50px stripe per row -- unreadable, and far below the ~44pt
- * minimum a fingertip can reliably hit. So on a touch target the SAME row
- * definitions are re-chunked into many short pages instead: five settings plus
- * the three navigation rows, each row then getting an eighth of the list.
- *
- * Chunked WITHIN a section, never across one, so a page is never half Graphics
- * and half Audio; the title carries "(2/3)" to say where you are inside it.
- * The desktop tables stay the single source of truth for what is offered and in
- * what order -- a parallel set of mobile tables would drift the first time
- * someone added a row to one and not the other. */
-#if defined(QO_TOUCH_UI)
-
-#define QO_M_CONTENT 5   /* settings per page, before the three nav rows */
+/* A desktop page is unreadable and untappable at phone height, so on touch the
+ * SAME sections are cut into pages of at most QO_M_CONTENT settings plus the
+ * three navigation rows. Cut within a section, never across one; a hidden
+ * section has no pages at all. */
+#define QO_M_CONTENT 5
 
 static QoRowDef s_mRows[QO_M_CONTENT + 3];
-static char     s_mTitle[96];
 
-/* Every section ends with exactly ROW_PAGE then ROW_CLOSE (see the tables and
- * qo_cheat_page), so the settings are everything before the last two. */
-static int qo_sec_content(int sec)
-{
-    int n;
-    (void)qo_section_rows(sec, &n);
-    return (n > 2) ? (n - 2) : 0;
-}
-
+/* Every section ends with exactly ROW_PAGE then ROW_CLOSE. */
 static int qo_sec_chunks(int sec)
 {
-    const int c = qo_sec_content(sec);
-    return (c > 0) ? ((c + QO_M_CONTENT - 1) / QO_M_CONTENT) : 1;
+    int n;
+
+    if (qo_section_hidden(sec))
+        return 0;
+    (void)qo_section_rows(sec, &n);
+    return (n > 2) ? ((n - 2 + QO_M_CONTENT - 1) / QO_M_CONTENT) : 1;
 }
 
 static void qo_locate(int page, int* sec, int* chunk, int* chunks)
@@ -729,8 +724,7 @@ static void qo_locate(int page, int* sec, int* chunk, int* chunks)
         }
         acc += k;
     }
-
-    *sec = 0; *chunk = 0; *chunks = 1;
+    *sec = 0; *chunk = 0; *chunks = qo_sec_chunks(0);
 }
 
 static int qo_m_page_count(void)
@@ -739,77 +733,39 @@ static int qo_m_page_count(void)
 
     for (s = 0; s < QO_PAGES; s++)
         t += qo_sec_chunks(s);
-
-    return (t > 0) ? t : 1;
+    return t;
 }
 
-/* Even chunks rather than greedy ones. Filling each page to QO_M_CONTENT and
- * letting the remainder fall into the last one ended Graphics on a page holding
- * a single setting, and a short page moves the navigation rows: the row pitch
- * is the list height divided by the row count, so the same spot on the glass
- * belongs to a different row. Sizes now differ by at most one across a section,
- * which keeps a repeated tap on Next landing on Next. */
-static void qo_chunk_span(int content, int chunks, int chunk, int* base, int* len)
+/* The section `page` belongs to: itself, except on touch. */
+static int qo_page_section(int page)
 {
-    const int q = content / chunks;
-    const int r = content % chunks;
+    int sec = page, chunk, chunks;
 
-    *len  = q + ((chunk < r) ? 1 : 0);
-    *base = (chunk * q) + ((chunk < r) ? chunk : r);
+    if (qo_touch_ui())
+        qo_locate(page, &sec, &chunk, &chunks);
+    return sec;
 }
 
 static const QoRowDef* qo_m_page_rows(int page, int* count)
 {
     const QoRowDef* src;
-    int n, sec, chunk, chunks, base, len, i, k = 0;
+    int             n, sec, chunk, chunks, q, r, base, len, i, k = 0;
 
     qo_locate(page, &sec, &chunk, &chunks);
     src = qo_section_rows(sec, &n);
-    qo_chunk_span(n - 2, chunks, chunk, &base, &len);
-
-    for (i = 0; i < len && (base + i) < (n - 2); i++)
+    /* Even pages rather than full ones and a remainder: the row pitch depends
+     * on the row count, and a repeated tap on Next has to keep landing on it. */
+    q    = (n - 2) / chunks;
+    r    = (n - 2) % chunks;
+    len  = q + (chunk < r);
+    base = chunk * q + (chunk < r ? chunk : r);
+    for (i = 0; i < len; i++)
         s_mRows[k++] = src[base + i];
-
-    /* Both directions, because a phone has no shoulder buttons to page with and
-     * no way back except wrapping the whole way round. */
-    memset(&s_mRows[k], 0, sizeof(s_mRows[k]));
-    s_mRows[k].kind  = ROW_PAGE;
-    s_mRows[k].extra = -1;
-    s_mRows[k].label = "Previous page";
-    k++;
-
-    memset(&s_mRows[k], 0, sizeof(s_mRows[k]));
-    s_mRows[k].kind  = ROW_PAGE;
-    s_mRows[k].extra = +1;
-    s_mRows[k].label = "Next page";
-    k++;
-
-    memset(&s_mRows[k], 0, sizeof(s_mRows[k]));
-    s_mRows[k].kind  = ROW_CLOSE;
-    s_mRows[k].label = "Close";
-    k++;
-
+    s_mRows[k++] = (QoRowDef){ ROW_PAGE,  NULL, -1, "Previous page" };
+    s_mRows[k++] = (QoRowDef){ ROW_PAGE,  NULL, +1, "Next page" };
+    s_mRows[k++] = (QoRowDef)QO_CLOSE_ROW;
     *count = k;
     return s_mRows;
-}
-
-static const char* qo_m_page_title(int page)
-{
-    int sec, chunk, chunks;
-
-    qo_locate(page, &sec, &chunk, &chunks);
-    if (chunks > 1)
-        snprintf(s_mTitle, sizeof(s_mTitle), "%s  (%d/%d)",
-                 s_pageTitles[sec], chunk + 1, chunks);
-    else
-        snprintf(s_mTitle, sizeof(s_mTitle), "%s", s_pageTitles[sec]);
-
-    return s_mTitle;
-}
-
-static int qo_page_count(void)
-{
-    return qo_touch_ui() ? qo_m_page_count() : QO_PAGES;
 }
 
 static const QoRowDef* qo_page_rows(int page, int* count)
@@ -817,18 +773,19 @@ static const QoRowDef* qo_page_rows(int page, int* count)
     return qo_touch_ui() ? qo_m_page_rows(page, count) : qo_section_rows(page, count);
 }
 
-static const char* qo_page_title(int page)
+/* The page `dir` steps from `page`, past the hidden ones. */
+static int qo_page_step(int page, int dir)
 {
-    return qo_touch_ui() ? qo_m_page_title(page) : s_pageTitles[page];
+    if (qo_touch_ui())
+    {
+        const int n = qo_m_page_count();
+        return (page + dir + n) % n;
+    }
+    do
+        page = (page + dir + QO_PAGES) % QO_PAGES;
+    while (qo_section_hidden(page));
+    return page;
 }
-
-#else /* desktop: the sections ARE the pages */
-
-#define qo_page_count()   QO_PAGES
-#define qo_page_rows      qo_section_rows
-#define qo_page_title(p)  (s_pageTitles[p])
-
-#endif
 
 /* ------------------------------------------------------------------ */
 /* State                                                               */
@@ -863,22 +820,23 @@ static int            s_fontsScript = -1; /* Pc_LangQuickScript the face was pic
 
 /* Baked text, re-baked when the pixel size or the page changes; values are
  * re-baked whenever their text changes. */
-static GLuint s_texTitle, s_texHint;
-static int    s_titleW, s_titleH, s_hintW, s_hintH;
-#if defined(QO_TOUCH_UI)
-/* Stepper marks for the tap halves. Baked ONCE and reused by every row --
- * two atlas slots for the whole panel, not two per row. */
-static GLuint s_texDec, s_texInc;
-static int    s_decW, s_decH, s_incW, s_incH;
-#endif
+static GLuint s_texTitle, s_texHint, s_texHint2;
 /* The touch reset button: a ring and an R, drawn only while touch drives the
- * menu; s_resetBtn is its centre and radius in viewport px for Update.
- * s_qoConfirmReset says the open Yes/No is the reset, not the fog row's. */
-static GLuint s_texResetRing, s_texResetR, s_texResetHint;
-static int    s_resetRingW, s_resetRingH, s_resetRW, s_resetRH, s_resetHintW, s_resetHintH;
+ * menu; s_resetBtn is its centre and radius in viewport px for Update. */
+static GLuint s_texResetRing, s_texResetR;
+static int    s_resetRingW, s_resetRingH, s_resetRW, s_resetRH;
 static float  s_resetBtn[3];
 static int    s_hintResetMode = -1;
-static int    s_qoConfirmReset;
+static int    s_titleW, s_titleH, s_hintW, s_hintH, s_hint2W, s_hint2H;
+/* The Previous / Next row, in pieces so the mouse glyphs sit inline. */
+enum { QO_NAV_PREV = 0, QO_NAV_SLASH, QO_NAV_NEXT, QO_NAV_DEST, QO_NAV_ICON_R, QO_NAV_ICON_L,
+       QO_NAV_PAD_L, QO_NAV_PAD_R, QO_NAV_N };
+static GLuint s_texNav[QO_NAV_N];
+static int    s_navW[QO_NAV_N], s_navH[QO_NAV_N];
+static int    s_navPx;
+/* The page row names the buttons of the device used last: the D-pad after
+ * controller input, the mouse after mouse or keyboard input. */
+static int    s_navPadIcons;
 static GLuint s_texLabel[QO_MAX_ROWS];
 static int    s_labelW[QO_MAX_ROWS], s_labelH[QO_MAX_ROWS];
 /* The row each cached label was baked for. Labels are cached by row index, and
@@ -896,21 +854,17 @@ static int    s_bakedForViewMode = -2; /* view page's baked camera mode (-1 = n/
 /* Geometry published by Draw for Update's mouse hit-test (viewport px, y up). */
 static float s_vpW = 1920.0f, s_vpH = 1080.0f;
 static float s_geoListT, s_geoRowPitch, s_geoRowH, s_geoPanelL, s_geoPanelR;
-/* Panel bottom as well (s_geoTitleT is already its top), so a pointer can be
- * tested against the whole rectangle -- see the tap-outside close. */
-static float s_geoPanelB;
-#if defined(QO_TOUCH_UI)
-/* The stepper column: a fixed strip down the right of every row holding
- * `-  value  +`. Fixed rather than fitted to each value's width so the two
- * halves land in the SAME place on every row -- a thumb learns one spot
- * instead of hunting a boundary that moves with the text. */
-static float s_geoStepL, s_geoStepMid, s_geoStepPx;
-#endif
 /* Panel drag: grab the title bar and move it. Offsets are in viewport px and
  * survive close/reopen within a session. The title-bar rect is published for
  * Update's hit-test the same way the row geometry is. */
 static float s_panelOfsX, s_panelOfsY;
 static float s_geoTitleB, s_geoTitleT;
+/* The stepper column on touch: a fixed strip down the right of every row, so
+ * its two halves are in the same place whatever the value's width. */
+static float s_geoStepL, s_geoStepMid, s_geoStepPx;
+static GLuint s_texDec, s_texInc;
+static int    s_decW, s_decH, s_incW, s_incH;
+static float s_geoPanelB; /* with s_geoTitleT, the panel's vertical extent */
 static int   s_dragging;
 static float s_dragLastX, s_dragLastY;
 static int   s_geoRows;
@@ -1416,18 +1370,12 @@ static void qo_fonts_init(void)
 
 /* Rasterize one line of ASCII to a white-coverage RGBA texture, trimmed to
  * the ink so right-alignment and centring use the real text width. */
-/* Arabic mirrors the panel (labels right, values and dropdown left) -- but not
- * while touch drives it: the stepper column, its tap halves and the list rows'
- * fire/cycle halves are laid out for the right-hand side, and moving them is a
- * different control, not a mirror. Touch keeps that layout with Arabic text. */
 static int qo_rtl(void)
 {
     if (Pc_LangQuickScript() != LANG_QUICK_SCRIPT_ARABIC)
         return 0;
-#if defined(QO_TOUCH_UI)
     if (qo_touch_ui())
         return 0;
-#endif
     return 1;
 }
 
@@ -1576,6 +1524,105 @@ static void qo_build_white(void)
 
 }
 
+/* A mouse glyph at `size` px, area-averaged down from the embedded 48 px
+ * coverage mask so it stays clean at text size (the atlas has no mips, and a
+ * LINEAR minify of the full mask would alias the thin outline). White with
+ * alpha = coverage, like the baked text, so it tints the same way. */
+static GLuint qo_bake_icon(const unsigned char* mask, int srcSize, int size, int* outW, int* outH)
+{
+    const float    scale = (float)srcSize / (float)size;
+    unsigned char* rgba;
+    GLuint         tex;
+    int            x, y;
+
+    if (size < 4 || size > 256)
+        return 0;
+    rgba = (unsigned char*)malloc((size_t)size * size * 4);
+    if (!rgba)
+        return 0;
+
+    for (y = 0; y < size; y++)
+    {
+        const float sy0 = y * scale, sy1 = (y + 1) * scale;
+        for (x = 0; x < size; x++)
+        {
+            const float sx0 = x * scale, sx1 = (x + 1) * scale;
+            float       acc = 0.0f;
+            int         iy, ix;
+
+            for (iy = (int)sy0; iy < srcSize && (float)iy < sy1; iy++)
+            {
+                const float wy = fminf(sy1, (float)(iy + 1)) - fmaxf(sy0, (float)iy);
+                for (ix = (int)sx0; ix < srcSize && (float)ix < sx1; ix++)
+                {
+                    const float wx = fminf(sx1, (float)(ix + 1)) - fmaxf(sx0, (float)ix);
+                    acc += (float)mask[iy * srcSize + ix] * wx * wy;
+                }
+            }
+            acc /= scale * scale;
+            rgba[(y * size + x) * 4 + 0] = 255;
+            rgba[(y * size + x) * 4 + 1] = 255;
+            rgba[(y * size + x) * 4 + 2] = 255;
+            rgba[(y * size + x) * 4 + 3] = (unsigned char)(acc > 255.0f ? 255.0f : acc + 0.5f);
+        }
+    }
+
+    tex = qo_upload_rgba(rgba, size, size, 0);
+    free(rgba);
+    if (outW) *outW = size;
+    if (outH) *outH = size;
+    return tex;
+}
+
+/* Previous / Next row pieces for `page`, baked so the whole row fits `avail`:
+ * at `px` if it does, otherwise once more scaled down to fit. Right click goes
+ * back and left click forward (the row adjusts like a value row), so each word
+ * carries the button that does it; on a controller that is D-pad left / right.
+ * Both icon pairs are square at one size, so the fit holds for either. */
+static void qo_bake_nav(int page, int px, float avail)
+{
+    char dest[192];
+    int  pass, i;
+
+    snprintf(dest, sizeof(dest), "(%s  /  %s)",
+             Pc_LangQuick(s_pageNames[qo_page_step(page, -1)]),
+             Pc_LangQuick(s_pageNames[qo_page_step(page, +1)]));
+
+    for (pass = 0; pass < 2; pass++)
+    {
+        const int destPx = (int)((float)px * 0.82f);
+        const int icon   = (int)((float)px * 1.15f + 0.5f);
+        float     total;
+
+        s_texNav[QO_NAV_PREV]   = qo_bake(Pc_LangQuick("Previous"), (float)px, &s_navW[QO_NAV_PREV], &s_navH[QO_NAV_PREV]);
+        s_texNav[QO_NAV_SLASH]  = qo_bake("/", (float)px, &s_navW[QO_NAV_SLASH], &s_navH[QO_NAV_SLASH]);
+        s_texNav[QO_NAV_NEXT]   = qo_bake(Pc_LangQuick("Next"), (float)px, &s_navW[QO_NAV_NEXT], &s_navH[QO_NAV_NEXT]);
+        s_texNav[QO_NAV_DEST]   = qo_bake(dest, (float)destPx, &s_navW[QO_NAV_DEST], &s_navH[QO_NAV_DEST]);
+        s_texNav[QO_NAV_ICON_R] = qo_bake_icon(g_PcMouseIconRight, PC_MOUSE_ICON_SIZE, icon, &s_navW[QO_NAV_ICON_R], &s_navH[QO_NAV_ICON_R]);
+        s_texNav[QO_NAV_ICON_L] = qo_bake_icon(g_PcMouseIconLeft,  PC_MOUSE_ICON_SIZE, icon, &s_navW[QO_NAV_ICON_L], &s_navH[QO_NAV_ICON_L]);
+        s_texNav[QO_NAV_PAD_L]  = qo_bake_icon(g_PcDpadIconLeft,   PC_DPAD_ICON_SIZE,  icon, &s_navW[QO_NAV_PAD_L],  &s_navH[QO_NAV_PAD_L]);
+        s_texNav[QO_NAV_PAD_R]  = qo_bake_icon(g_PcDpadIconRight,  PC_DPAD_ICON_SIZE,  icon, &s_navW[QO_NAV_PAD_R],  &s_navH[QO_NAV_PAD_R]);
+
+        total = (float)(s_navW[QO_NAV_ICON_R] + s_navW[QO_NAV_PREV] + s_navW[QO_NAV_SLASH] +
+                        s_navW[QO_NAV_NEXT] + s_navW[QO_NAV_ICON_L] + s_navW[QO_NAV_DEST]) +
+                (float)px * (0.3f * 2.0f + 0.45f * 2.0f + 0.9f);
+        if (pass == 1 || total <= avail || total <= 0.0f)
+        {
+            s_navPx = px;
+            return;
+        }
+
+        for (i = 0; i < QO_NAV_N; i++)
+        {
+            qo_retire(s_texNav[i]);
+            s_texNav[i] = 0;
+        }
+        px = (int)((float)px * avail / total);
+        if (px < 6)
+            px = 6;
+    }
+}
+
 static void qo_free_text(void)
 {
     int i;
@@ -1590,13 +1637,15 @@ static void qo_free_text(void)
     qo_atlas_reset();
     qo_retire(s_texTitle); s_texTitle = 0;
     qo_retire(s_texHint);  s_texHint  = 0;
-#if defined(QO_TOUCH_UI)
-    qo_retire(s_texDec); s_texDec = 0;
-    qo_retire(s_texInc); s_texInc = 0;
-#endif
+    qo_retire(s_texHint2); s_texHint2 = 0;
+    qo_retire(s_texDec);   s_texDec   = 0;
+    qo_retire(s_texInc);   s_texInc   = 0;
     qo_retire(s_texResetRing); s_texResetRing = 0;
     qo_retire(s_texResetR);    s_texResetR    = 0;
-    qo_retire(s_texResetHint); s_texResetHint = 0;
+    for (i = 0; i < QO_NAV_N; i++)
+    {
+        qo_retire(s_texNav[i]); s_texNav[i] = 0;
+    }
     for (i = 0; i < QO_MAX_ROWS; i++)
     {
         qo_retire(s_texLabel[i]); s_texLabel[i] = 0;
@@ -1729,20 +1778,11 @@ static void qo_row_name(const QoRowDef* r, char* out, int n)
     if (r->kind == ROW_OPT)
     {
         const void* h = PcOpt_QuickFind(r->key);
-        /* A table row may carry its own wording: the options screen's names
-         * are cut to fit a 320px value column, and this panel has the room. */
-        src = (r->label != NULL) ? Pc_LangQuickMenu(r->label)
-                                 : (h ? Pc_LangQuickMenu(PcOpt_QuickName(h)) : r->key);
+        /* A label of its own where the Options screen's is cut to its column. */
+        src = (r->label != NULL) ? Pc_LangQuick(r->label) : (h ? Pc_LangQuickMenu(PcOpt_QuickName(h)) : r->key);
     }
     else if (r->kind == ROW_CHEAT)
         src = Pc_LangQuick(Pc_Cheats_Name(r->cpage, r->extra));
-    else if (r->kind == ROW_ACTION && r->extra == QO_A_TOTITLE && qo_totitle_live())
-    {
-        /* The confirm is the row name, because an action row draws no value
-         * column (QO_IS_VALUE_ROW): the row states what the next press does
-         * rather than a dialog being drawn over the panel. */
-        src = Pc_LangQuick("Return_to_Main_Menu?  Press_again");
-    }
     else
         src = Pc_LangQuick(r->label);
 
@@ -1775,6 +1815,8 @@ static void qo_row_value(const QoRowDef* r, char* out, int n)
         if (r->extra == QO_X_QUICK_WEAPONS) {
             extern int g_PcQuickWeaponsEnabled;
             snprintf(out, (size_t)n, "%s", g_PcQuickWeaponsEnabled ? "On" : "Off");
+        } else if (r->extra >= QO_X_SHADER && r->extra < QO_X_SHADER + PC_SHADER_ROWS) {
+            snprintf(out, (size_t)n, "%s", PcShaderLooks_RowValue(r->extra - QO_X_SHADER, buf, (int)sizeof(buf)));
         } else
             snprintf(out, (size_t)n, "%s", PcOpt_QuickExtraLabel(r->extra, buf, (int)sizeof(buf)));
     }
@@ -1821,6 +1863,9 @@ static void qo_open(void)
     s_phase      = QO_OPENING;
     s_phaseStart = SDL_GetTicks();
     s_sel        = 0;
+    /* The page left open last time may be gone: a preset hides
+     * some, and on touch a shorter section means fewer pages. */
+    if (qo_touch_ui() ? s_page >= qo_m_page_count() : qo_section_hidden(s_page)) s_page = 0;
     g_PcQuickOptionsActive = 1;
 }
 
@@ -1829,11 +1874,12 @@ void Pc_QuickOptions_Close(void)
     s_ddRow = -1;
     if (s_phase == QO_CLOSED || s_phase == QO_CLOSING)
         return;
-    /* The keybind panel opened from the Controls page is fed by this menu's
-     * Update, so closing the menu under it left it drawn with nothing able to
-     * close it. Whatever closes the menu closes it too. */
+    /* The keybind panel opened from here gets its input only through this
+     * menu's Update, so closing the menu under it left it on screen with
+     * nothing able to close it. Whatever closes the menu closes it too. */
     Pc_BindPanel_Close();
     Pc_CharaSelect_Close();
+    Pc_ConfirmDialog_Cancel();
     {
         /* A preset or Config Mode change made here can turn the built-in
          * font on or off. */
@@ -1842,27 +1888,14 @@ void Pc_QuickOptions_Close(void)
         Font_DefaultFaceRefresh(0);
         PcBuiltinHires_ModeRefresh();
     }
-#if defined(QO_MOBILE)
-    /* Same for the fog row's PGXP question, which only this Update answers. */
-    if (Pc_ConfirmDialog_IsOpen())
-    {
-        Pc_ConfirmDialog_Cancel();
-        if (!s_qoConfirmReset)
-            PcOpt_PgxpFogAnswer(0);
-    }
-#endif
-#if !defined(QO_MOBILE)
-    Pc_ConfirmDialog_Cancel();
-#endif
-    s_qoConfirmReset = 0;
     s_phase      = QO_CLOSING;
     s_phaseStart = SDL_GetTicks();
 }
 
 static void qo_set_page(int page);
 
-/* The one-time offer of the quality presets (there is no launcher to make
- * it): the panel opens on its Graphics page with the question over it. */
+/* The one-time offer of the quality presets, for builds with no launcher: the
+ * panel opens on its Graphics page with the question over it. */
 void Pc_QuickOptions_OfferSimple(void)
 {
     if (Pc_BindPanel_IsOpen() || Pc_CharaSelect_IsOpen() || Pc_ConfirmDialog_IsOpen())
@@ -1872,16 +1905,17 @@ void Pc_QuickOptions_OfferSimple(void)
     if (s_phase == QO_CLOSED || s_phase == QO_CLOSING)
         return;
     PcConfig_SimpleOfferShown();
-    qo_set_page(0);
+    qo_set_page(QO_PG_GFX1);
     s_simpleOffer = 1;
     Pc_ConfirmDialog_Open("SIMPLE PRESETS",
                           "Simple presets have been added to options, would you like to set these now?");
 }
 
+
 void Pc_QuickOptions_Toggle(void)
 {
-    /* The panel owns input while it is up -- the bind being captured may be
-     * the very button that opens this menu -- so the toggle waits for it. */
+    /* The keybind panel owns the keyboard while it is up -- F10 may be the
+     * very key being bound -- so the toggle does nothing until it closes. */
     if (Pc_BindPanel_IsOpen() || Pc_CharaSelect_IsOpen())
         return;
     if (s_phase == QO_CLOSED || s_phase == QO_CLOSING)
@@ -1941,14 +1975,34 @@ static int qo_key_edge(int sc)
 static void qo_set_page(int page)
 {
     int n;
+    const int total = qo_touch_ui() ? qo_m_page_count() : QO_PAGES;
+
     s_ddRow = -1;
-    {
-        const int nPages = qo_page_count();
-        s_page = ((page % nPages) + nPages) % nPages;
-    }
+    page = (page + total) % total;
+    if (!qo_touch_ui() && qo_section_hidden(page))
+        page = qo_page_step(page, ((page - s_page + total) % total) <= total / 2 ? +1 : -1);
+    s_page = page;
     qo_page_rows(s_page, &n);
     if (s_sel >= n) s_sel = n - 1;
     if (s_sel < 0)  s_sel = 0;
+}
+
+/* Paging from the nav row keeps the cursor on the new page's nav row. Pages
+ * differ in length, so the same index could land on Close, and the next
+ * confirm would shut the menu. */
+static void qo_select_nav_row(int step)
+{
+    int             n, i;
+    const QoRowDef* rows = qo_page_rows(s_page, &n);
+
+    for (i = 0; i < n; i++)
+    {
+        if (rows[i].kind == ROW_PAGE && rows[i].extra == step)
+        {
+            s_sel = i;
+            return;
+        }
+    }
 }
 
 /* Confirm / click: cheat rows have their own confirm (the Spawn row fires
@@ -1974,6 +2028,10 @@ static void qo_activate(const QoRowDef* r, int dir)
                 g_PcQuickWeaponsEnabled = !g_PcQuickWeaponsEnabled;
                 value = g_PcQuickWeaponsEnabled ? "1" : "0";
                 PcConfig_SaveKeyValues(&key, &value, 1);
+            } else if (r->extra >= QO_X_SHADER && r->extra < QO_X_SHADER + PC_SHADER_ROWS) {
+                PcShaderLooks_RowAdjust(r->extra - QO_X_SHADER, dir);
+            } else if (r->extra == QO_X_TURN2D || r->extra == QO_X_TURN2DSMOOTH) {
+                PcOpt_QuickExtraAdjust(r->extra, dir * qo_held_step());
             } else {
                 PcOpt_QuickExtraAdjust(r->extra, dir);
                 /* The other mode's Graphics page has other rows. */
@@ -1984,10 +2042,7 @@ static void qo_activate(const QoRowDef* r, int dir)
             }
             break;
         case ROW_CHEAT: Pc_Cheats_Adjust(r->cpage, r->extra, dir); break;
-        case ROW_PAGE:
-            qo_beep(Sfx_MenuMove);
-            qo_set_page(s_page + (r->extra != 0 ? r->extra : (dir < 0 ? -1 : +1)));
-            break;
+        case ROW_PAGE:  qo_beep(Sfx_MenuMove); { const int step = r->extra; qo_set_page(qo_page_step(s_page, step ? step : (dir < 0 ? -1 : +1))); qo_select_nav_row(step); } break;
         case ROW_CLOSE: qo_beep(Sfx_MenuCancel); Pc_QuickOptions_Close(); break;
         case ROW_ACTION: break; /* confirm-only; see the ROW_ACTION comment */
         default: break;
@@ -2029,6 +2084,56 @@ static int qo_repeat(int idx, int held)
     return fire;
 }
 
+/* One at a time for fine tuning, then faster the longer the arrow is held. */
+static int qo_held_step(void)
+{
+    if (s_lrHeldMs < 1200u) return 1;
+    if (s_lrHeldMs < 2400u) return 5;
+    return 10;
+}
+
+/* Keyboard counts as the mouse side: its arrows are not the D-pad the icons
+ * would show. Checked every frame, since the choice is the last device used. */
+static void qo_track_input_device(void)
+{
+    extern int   PsyX_RawControllerBindHeld(int buttonOrAxis);
+    extern int   PsyX_Pad_AxisValue(int sdlAxis);
+    const Uint8* ks;
+    int          n, i;
+
+    for (i = 0; i < SDL_CONTROLLER_BUTTON_MAX; i++)
+    {
+        if (PsyX_RawControllerBindHeld(i))
+        {
+            s_navPadIcons = 1;
+            return;
+        }
+    }
+    for (i = 0; i < SDL_CONTROLLER_AXIS_MAX; i++)
+    {
+        if (abs(PsyX_Pad_AxisValue(i)) > 16384)
+        {
+            s_navPadIcons = 1;
+            return;
+        }
+    }
+    if (Pc_MouseCursor_Moved() || Pc_MouseCursor_LeftClicked() ||
+        Pc_MouseCursor_RightClicked() || Pc_MouseCursor_WheelStep())
+    {
+        s_navPadIcons = 0;
+        return;
+    }
+    ks = SDL_GetKeyboardState(&n);
+    for (i = 0; i < n; i++)
+    {
+        if (ks[i])
+        {
+            s_navPadIcons = 0;
+            return;
+        }
+    }
+}
+
 void Pc_QuickOptions_Update(int up, int down, int left, int right,
                             int confirm, int close, int pageNext, int pagePrev)
 {
@@ -2048,6 +2153,7 @@ void Pc_QuickOptions_Update(int up, int down, int left, int right,
     right = qo_repeat(3, right);
 
     qo_phase_tick();
+    qo_track_input_device();
 
     /* Keyboard extras (arrows arrive through the pad emulation already). */
     if (qo_key_edge(SDL_SCANCODE_ESCAPE))   close    = 1;
@@ -2075,19 +2181,14 @@ void Pc_QuickOptions_Update(int up, int down, int left, int right,
     }
 
     /* The keybind panel opened from the Controls page owns input until it has
-     * closed AND the press that closed it has ended; then this menu is back
-     * where it was. Update says so itself -- asking IsOpen instead let that
-     * press through to this menu as a fresh one. The key edges above still run
-     * meanwhile, so the Esc that closed the panel is not read here either. */
+     * closed; then this menu is back where it was. The key edges above still
+     * run while it is up, so the Esc that closed the panel is not read here as
+     * a fresh press. */
     if (Pc_BindPanel_Update())
-    {
         return;
-    }
     /* Character Select is a native screen drawn over the frozen world from
-     * MainLoop, and this menu is the only thing that runs it there: without
-     * this it was drawn with nothing reading it, under this menu and then,
-     * once that was closed, under the thumb controls of a game running
-     * again, with no way out. */
+     * MainLoop; it takes the pad straight from g_Controller0, which the host
+     * zeroes only after this returns. */
     if (Pc_CharaSelect_IsOpen())
     {
         NmInput in;
@@ -2104,33 +2205,32 @@ void Pc_QuickOptions_Update(int up, int down, int left, int right,
     /* Reset all settings: R, both triggers, or the touch button, then the same
      * Yes/No as PC Options. The dialog reads the pointer itself. */
     Pc_ResetSettings_Track();
-    if (s_simpleOffer && Pc_ConfirmDialog_IsOpen())
-    {
-        /* Yes leaves the player on this page with the presets showing; No
-         * puts them back in the game. */
-        int res = Pc_ConfirmDialog_Update(left, right, confirm, close);
-        if (res == PC_CONFIRM_YES)
-        {
-            qo_beep(Sfx_MenuConfirm);
-            g_PcConfig.simpleMode = 1;
-            PcConfig_SaveKeyValue("simple_mode", "1");
-            s_viewRowsDirty = 1;
-            qo_set_page(0);
-            s_sel = 1; /* the Quality row */
-        }
-        else if (res == PC_CONFIRM_NO)
-        {
-            qo_beep(Sfx_MenuCancel);
-            Pc_QuickOptions_Close();
-        }
-        if (res != PC_CONFIRM_NONE)
-            s_simpleOffer = 0;
-        return;
-    }
-    if (s_qoConfirmReset && Pc_ConfirmDialog_IsOpen())
+    if (Pc_ConfirmDialog_IsOpen())
     {
         extern void Pc_Options_ResetToDefaults(void);
         int res = Pc_ConfirmDialog_Update(left, right, confirm, close);
+        if (s_simpleOffer)
+        {
+            /* Yes leaves the player on this page with the presets showing; No
+             * puts them back in the game. */
+            if (res == PC_CONFIRM_YES)
+            {
+                qo_beep(Sfx_MenuConfirm);
+                g_PcConfig.simpleMode = 1;
+                PcConfig_SaveKeyValue("simple_mode", "1");
+                s_viewRowsDirty = 1;
+                qo_set_page(QO_PG_GFX1);
+                s_sel = 1; /* the Quality row */
+            }
+            else if (res == PC_CONFIRM_NO)
+            {
+                qo_beep(Sfx_MenuCancel);
+                Pc_QuickOptions_Close();
+            }
+            if (res != PC_CONFIRM_NONE)
+                s_simpleOffer = 0;
+            return;
+        }
         if (res == PC_CONFIRM_YES)
         {
             qo_beep(Sfx_MenuConfirm);
@@ -2138,11 +2238,8 @@ void Pc_QuickOptions_Update(int up, int down, int left, int right,
         }
         else if (res == PC_CONFIRM_NO)
             qo_beep(Sfx_MenuCancel);
-        if (res != PC_CONFIRM_NONE)
-            s_qoConfirmReset = 0;
         return;
     }
-    if (!Pc_ConfirmDialog_IsOpen())
     {
         int   tapped = 0;
         float tx, ty;
@@ -2158,32 +2255,10 @@ void Pc_QuickOptions_Update(int up, int down, int left, int right,
         if (Pc_ResetSettings_RequestEdge())
         {
             qo_beep(Sfx_MenuMove);
-            s_qoConfirmReset = 1;
             Pc_ConfirmDialog_Open("RESET SETTINGS", "Reset all settings to their defaults?");
             return;
         }
     }
-#if defined(QO_MOBILE)
-    /* The fog row's PGXP offer (see PcOpt_PgxpFogCheck). The dialog reads the
-     * pointer itself; this menu sits still underneath until it is answered. */
-    if (Pc_ConfirmDialog_IsOpen())
-    {
-        const int res = Pc_ConfirmDialog_Update(left, right, confirm, close);
-        if (res != PC_CONFIRM_NONE)
-        {
-            qo_beep(res == PC_CONFIRM_YES ? Sfx_MenuConfirm : Sfx_MenuCancel);
-            PcOpt_PgxpFogAnswer(res == PC_CONFIRM_YES);
-        }
-        else if (left || right)
-            qo_beep(Sfx_MenuMove);
-        return;
-    }
-    if (PcOpt_PgxpFogAskTake())
-    {
-        Pc_ConfirmDialog_Open(PC_PGXP_FOG_TITLE, PC_PGXP_FOG_MSG);
-        return;
-    }
-#endif
 
     /* Dropdown open: it owns every input until it closes. */
     if (s_ddRow >= 0 && s_ddRow < nRows && qo_row_is_list(&rows[s_ddRow]))
@@ -2258,6 +2333,7 @@ void Pc_QuickOptions_Update(int up, int down, int left, int right,
      * The press EDGE, not a held pointer: a slider drag that starts on a row
      * and runs off the edge must not count as dismissing. The panel keeps its
      * own Close row, which stays the obvious route; this is the reflex. */
+    if (qo_touch_ui())
     {
         float ox, oy;
 
@@ -2276,7 +2352,6 @@ void Pc_QuickOptions_Update(int up, int down, int left, int right,
         }
     }
 
-#if defined(QO_TOUCH_UI)
     /* Slide a value. Dragging across the stepper column moves it continuously,
      * which is what a slider wants -- tapping 0.05 at a time to cross a range is
      * the thing that made these unusable with a thumb.
@@ -2342,7 +2417,6 @@ void Pc_QuickOptions_Update(int up, int down, int left, int right,
             s_slideRow = -1;
         }
     }
-#endif
 
     /* Title-bar drag. Held (not clicked) so it tracks continuously, and it is
      * resolved before the row hit-test below so dragging never also activates
@@ -2380,8 +2454,8 @@ void Pc_QuickOptions_Update(int up, int down, int left, int right,
     }
 
     if (pageNext || pagePrev) qo_beep(Sfx_MenuMove);
-    if (pageNext) qo_set_page(s_page + 1);
-    if (pagePrev) qo_set_page(s_page - 1);
+    if (pageNext) qo_set_page(qo_page_step(s_page, +1));
+    if (pagePrev) qo_set_page(qo_page_step(s_page, -1));
     rows = qo_page_rows(s_page, &nRows);
 
     if (up)   { s_sel = (s_sel + nRows - 1) % nRows; }
@@ -2404,55 +2478,34 @@ void Pc_QuickOptions_Update(int up, int down, int left, int right,
             if (mMoved) s_sel = row;
             if (mClick)
             {
+                float mid = (s_geoPanelL + s_geoPanelR) * 0.5f;
+
                 s_sel = row;
-#if defined(QO_TOUCH_UI)
                 if (qo_touch_ui() && qo_row_is_list(&rows[row]))
                 {
-                    /* No dropdown on touch. It is a scrolling sub-list inside
-                     * one row, which is the smallest thing on the panel and the
-                     * hardest to hit or scroll with a thumb.
-                     *
-                     * The row itself is the control instead, split the way it
-                     * already reads: the label half ("Spawn") fires, the value
-                     * half cycles whom. Forwards only -- one direction is
-                     * enough to reach every entry, and the alternative is
-                     * splitting the value side into two even smaller zones. */
-                    if (mpx < (s_geoPanelL + s_geoPanelR) * 0.5f)
+                    /* The dropdown is too small to scroll with a thumb: the
+                     * label half fires, the value half steps through the list. */
+                    if (mpx < mid)
                         qo_confirm(&rows[row]);
                     else
                         qo_activate(&rows[row], +1);
                 }
-                else
-#endif
-                if (qo_row_is_list(&rows[row]) &&
-                    (qo_rtl() ? mpx < (s_geoPanelL + s_geoPanelR) * 0.5f
-                              : mpx > (s_geoPanelL + s_geoPanelR) * 0.5f))
+                else if (qo_touch_ui() && QO_IS_VALUE_ROW(rows[row].kind))
                 {
-                    /* Right half of a list row: open the dropdown on the value. */
+                    /* A tap left of the stepper column only selects. */
+                    if (mpx >= s_geoStepL)
+                        qo_activate(&rows[row], mpx < s_geoStepMid ? -1 : +1);
+                }
+                else if (qo_row_is_list(&rows[row]) &&
+                    (qo_rtl() ? mpx < mid : mpx > mid))
+                {
+                    /* The value half of a list row (left in RTL): open the dropdown on the value. */
                     s_ddRow    = row;
                     s_ddSel    = Pc_Cheats_ListGet(rows[row].cpage, rows[row].extra);
                     s_ddScroll = s_ddSel - QO_DD_VISIBLE / 2;
                     if (s_ddScroll < 0) s_ddScroll = 0;
                     s_ddShown  = 0;
                 }
-#if defined(QO_TOUCH_UI)
-                else if (qo_touch_ui() && QO_IS_VALUE_ROW(rows[row].kind))
-                {
-                    /* A finger has no right button and no wheel, so the value
-                     * needs both directions from taps alone.
-                     *
-                     * Only inside the stepper column, and split at ITS middle --
-                     * not the panel's. The number is right-aligned, so a
-                     * panel-wide split put every tap near it in the raise half
-                     * and left the label as the only way to lower anything.
-                     *
-                     * A tap left of the column selects the row and nothing else.
-                     * Stepping from there would mean the label doubles as a
-                     * "down" button, which is what was confusing before. */
-                    if (mpx >= s_geoStepL)
-                        qo_activate(&rows[row], mpx < s_geoStepMid ? -1 : +1);
-                }
-#endif
                 else
                     qo_confirm(&rows[row]);
             }
@@ -2466,14 +2519,13 @@ void Pc_QuickOptions_Update(int up, int down, int left, int right,
         {
             /* A click beside the panel turns the page, the way the page row
              * does: left forward, right back. */
-            qo_set_page(s_page + (mClick ? 1 : -1));
+            qo_set_page(qo_page_step(s_page, mClick ? 1 : -1));
             qo_beep(Sfx_MenuMove);
         }
     }
 
-    /* A page row with no step of its own adjusts like a value: Left and a
-     * right-click go back a page, Right and Confirm go forward. Previous and
-     * Next carry their own step and take Confirm only. */
+    /* The page row adjusts like a value: Left/right-click go back a page,
+     * Right/confirm go forward. */
     if (QO_ROW_TAKES_DIR(&rows[s_sel]))
     {
         if (left)  qo_activate(&rows[s_sel], -1);
@@ -2494,31 +2546,14 @@ static void qo_confirm(const QoRowDef* r)
     {
         if (r->extra == QO_A_VIEWRESET)
             PcOpt_QuickViewReset(qo_view_cam_mode());
-        else if (r->extra == QO_A_TOTITLE)
+        else if (r->extra == QO_A_SHADERRESET)
         {
-            if (!qo_totitle_live())
-            {
-                s_toTitleRow = s_sel;
-                s_toTitleMs  = SDL_GetTicks();
-                qo_beep(Sfx_MenuMove);
-            }
-            else
-            {
-                /* The flag the reset combo sets, not a reset of our own: the
-                 * main loop takes it at the top of a frame, between draws,
-                 * which is the only safe place to tear a map down
-                 * (MainLoop_ShouldWarmReset, warm_boot.c). It is ignored on
-                 * the title and during boot, so this cannot misfire there. */
-                s_toTitleRow = -1;
-                g_SysWork.sysFlags |= SysFlag_DoWarmReset;
-                qo_beep(Sfx_MenuConfirm);
-                Pc_QuickOptions_Close();
-            }
+            qo_beep(Sfx_MenuConfirm);
+            PcShaderLooks_ResetSettings();
         }
         else if (r->extra == QO_A_KEYBINDS)
         {
-            /* On a phone this can refuse (no controller): it toasts and
-             * beeps itself, so only a real open gets the confirm. */
+            /* It can refuse (a phone with no controller) and says so itself. */
             if (Pc_BindPanel_TryOpen())
                 qo_beep(Sfx_MenuConfirm);
         }
@@ -2560,10 +2595,11 @@ void Pc_QuickOptions_Draw(void)
 {
     GLint vp[4];
     float vpW, vpH, panelW, panelH, panelL, panelR, panelT, panelB;
-    float titleH, hintH, listT, listB, listH, rowPitch, rowH, pad, dim = 1.0f;
+    float titleH, hintH, listT, rowPitch, rowH, pad, dim = 1.0f;
     int   nRows;
     const QoRowDef* rows = qo_page_rows(s_page, &nRows);
     int   px, i;
+    const int rtl = qo_rtl();
 
     GLint  prevProg = 0, prevVao = 0, prevBuf = 0, prevTex = 0, prevUnit = GL_TEXTURE0, prevAlign = 4;
     GLint  prevSrcRgb = GL_ONE, prevDstRgb = GL_ZERO, prevSrcA = GL_ONE, prevDstA = GL_ZERO;
@@ -2676,32 +2712,42 @@ void Pc_QuickOptions_Draw(void)
         }
     }
 
-#if defined(QO_TOUCH_UI)
     if (qo_touch_ui())
     {
-        /* Fills the screen. The desktop panel is a small left-anchored box you can
-         * drag aside to watch the scene while tuning; neither half of that makes
-         * sense on a phone, where there is no second place to look and no cursor to
-         * drag with. Centred, and deliberately not draggable -- a drag here is the
-         * page swipe. */
-        /* Not the full width. A phone in landscape is better than two to one, so
-         * 94% of it put a two-word label and a number at opposite ends of a stripe
-         * most of the screen long, with nothing in between. */
-        panelW = 0.80f * vpW;
-        panelH = 0.90f * vpH;
-        panelL = (vpW - panelW) * 0.5f;
-        panelB = (vpH - panelH) * 0.5f;
+        /* Fills the screen: a phone has no room to watch the scene beside it and
+         * no cursor to drag the panel with. Not the full width, which would put
+         * a label and its value at opposite ends of a very long stripe. */
+        panelW   = 0.80f * vpW;
+        panelH   = 0.90f * vpH;
+        panelL   = (vpW - panelW) * 0.5f;
+        panelB   = (vpH - panelH) * 0.5f;
+        titleH   = panelH * 0.09f;
+        hintH    = panelH * 0.015f;
+        rowPitch = (panelH - titleH - hintH) / (float)nRows;
     }
     else
-#endif
     {
         /* Layout (viewport px, origin bottom-left). Left-anchored rather than
          * centred so the scene stays visible beside it while you tune. */
-        panelH = 0.74f * vpH;
-        panelW = 0.80f * panelH;
-        if (panelW > 0.90f * vpW) panelW = 0.90f * vpW;
-        panelL = vpW * 0.04f;
-        panelB = (vpH - panelH) * 0.5f;
+        /* One row pitch for every page (see QO_ROW_SLOTS); the panel is as tall as
+         * its page, with its top edge where the full-height panel's was so the
+         * title bar stays put when the page changes. */
+        {
+            const float fullH = 0.74f * vpH;
+
+            titleH   = fullH * 0.09f;
+            hintH    = fullH * 0.10f;
+            rowPitch = fullH * 0.84f / (float)QO_ROW_SLOTS;
+            panelH   = titleH + rowPitch * (float)nRows + hintH;
+            panelW   = 0.80f * fullH;
+            if (panelW > 0.90f * vpW) panelW = 0.90f * vpW;
+            panelL   = vpW * 0.04f;
+            panelB   = (vpH + fullH) * 0.5f - panelH;
+            /* A page longer than that panel (Graphics with World Visibility and
+             * Dithering both showing) rises instead of running off the bottom. */
+            if (panelB < 0.0f)
+                panelB = 0.0f;
+        }
 
         /* User drag offset, clamped so a good part of the panel always stays on
          * screen (never let it be dragged fully out of reach). */
@@ -2724,36 +2770,17 @@ void Pc_QuickOptions_Draw(void)
     panelT = panelB + panelH;
 
     pad      = panelW * 0.05f;
-    titleH   = panelH * 0.09f;
-    /* No controls footer, so no band to reserve for it -- just enough of a
-     * margin that Close does not sit on the panel border. Every term the
-     * desktop line carries names a key or a gesture a thumb already knows, and
-     * the row it was costing is worth more than the sentence. */
-    hintH    = panelH * (qo_touch_ui() ? 0.015f : 0.07f);
     listT    = panelT - titleH;
-    listB    = panelB + hintH;
-    listH    = listT - listB;
-    rowPitch = listH / (float)nRows;
     rowH     = rowPitch * 0.84f;
     px       = (int)(rowH * 0.52f);
     if (px < 8) px = 8;
-#if defined(QO_TOUCH_UI)
-    /* Rows are enormous on a phone and 0.52 of one would ask for ~80px text.
-     * Every baked string shares ONE 2048x1024 atlas, and qo_upload_rgba returns
-     * 0 when it fills -- which draws nothing at all rather than complaining. At
-     * 80px a long cheat label is ~800x100, so a page of sixteen strings plus
-     * the title would not fit and labels would silently start vanishing.
-     *
-     * 56px is ~19pt on a 3x panel: comfortably readable, and it keeps a page
-     * inside about a quarter of the atlas. The touch TARGET is the row, which
-     * stays full height regardless of how tall the glyphs are. */
+    /* All text shares one atlas and a page of larger labels would not fit it. */
     if (qo_touch_ui() && px > 56) px = 56;
-#endif
 
     {
         /* The View page (2) titles by the active camera, which can change while
          * the page is open, so key the bake on it too and re-bake on a switch. */
-        int viewMode = (s_page == QO_PG_VIEW) ? qo_view_cam_mode() : -1;
+        int viewMode = (qo_page_section(s_page) == QO_PG_VIEW) ? qo_view_cam_mode() : -1;
         if (s_bakedForPx != px || s_bakedForPage != s_page || s_bakedForViewMode != viewMode)
         {
             qo_free_text();
@@ -2764,70 +2791,74 @@ void Pc_QuickOptions_Draw(void)
     }
     if (!s_texTitle)
     {
-        /* Mobile pages are CHUNKS of a section, so the page index is not a
-         * section index there and qo_page_title is the only thing that can name
-         * one -- it already carries the "(2/3)" that says where you are. */
-#if defined(QO_TOUCH_UI)
-        if (qo_touch_ui())
-            s_texTitle = qo_bake(qo_page_title(s_page), (float)(int)(titleH * 0.46f),
-                                 &s_titleW, &s_titleH);
-        else
-#endif
-        {
-            char titleBuf[192];
-            char name[96];
+        char titleBuf[192];
+        char name[96];
 
-            Pc_LangUtf8Upper(Pc_LangQuick(s_pageNames[s_page]), name, (int)sizeof(name));
-            if (s_page == QO_PG_VIEW)
-            {
-                int m = qo_view_cam_mode();
-                snprintf(titleBuf, sizeof(titleBuf), "%s  -  %s  (%s)", Pc_LangQuick("QUICK OPTIONS"), name,
-                         Pc_LangQuick((m == QO_CAM_FPS) ? "Firstperson" :
-                                      (m == QO_CAM_OTS) ? "Over-the-Shoulder" :
-                                      (m == QO_CAM_TPS) ? "Thirdperson" : "Classic"));
-            }
-            else
-                snprintf(titleBuf, sizeof(titleBuf), "%s  -  %s", Pc_LangQuick("QUICK OPTIONS"), name);
-            s_texTitle = qo_bake(titleBuf, (float)(int)(titleH * 0.46f), &s_titleW, &s_titleH);
+        Pc_LangUtf8Upper(Pc_LangQuick(s_pageNames[qo_page_section(s_page)]), name, (int)sizeof(name));
+        if (qo_page_section(s_page) == QO_PG_VIEW)
+        {
+            int m = qo_view_cam_mode();
+            snprintf(titleBuf, sizeof(titleBuf), "%s  -  %s  (%s)", Pc_LangQuick("QUICK OPTIONS"), name,
+                     Pc_LangQuick((m == QO_CAM_FPS) ? "Firstperson" :
+                                  (m == QO_CAM_OTS) ? "Over-the-Shoulder" :
+                                  (m == QO_CAM_TPS) ? "Thirdperson" : "Classic"));
         }
+        else
+            snprintf(titleBuf, sizeof(titleBuf), "%s  -  %s", Pc_LangQuick("QUICK OPTIONS"), name);
+        if (qo_touch_ui())
+        {
+            int sec, chunk, chunks;
+
+            qo_locate(s_page, &sec, &chunk, &chunks);
+            if (chunks > 1)
+                snprintf(titleBuf + strlen(titleBuf), sizeof(titleBuf) - strlen(titleBuf), "  (%d/%d)", chunk + 1, chunks);
+        }
+        s_texTitle = qo_bake(titleBuf, (float)(int)(titleH * 0.46f), &s_titleW, &s_titleH);
     }
+    /* Controls footer, on two lines: as one it had to shrink to fit the panel
+     * and came out too small to read. Both lines share one size, scaled down
+     * once only if the wider of them still overflows. */
     if (s_texHint && s_hintResetMode != Pc_ResetSettings_InputMode())
     {
-        qo_retire(s_texHint); s_texHint = 0;
+        qo_retire(s_texHint);  s_texHint  = 0;
+        qo_retire(s_texHint2); s_texHint2 = 0;
     }
-#if defined(QO_TOUCH_UI)
+    if (!qo_touch_ui() && !s_texHint)
+    {
+        char  hint[384], hint2[384], key[64];
+        float avail = panelW - 2.0f * pad;
+        int   hpx   = (int)(hintH * 0.30f);
+        int   widest;
+
+        if (hpx < 7) hpx = 7;
+        BindInput_KeyLabel(g_PcConfig.keyQuickOptions[0] ? g_PcConfig.keyQuickOptions : "F10", key, sizeof(key));
+        snprintf(hint, sizeof(hint), "%s    %s    %s", Pc_LangQuick("Up/Down select"),
+                 Pc_LangQuick("Left/Right adjust"), Pc_LangQuick("Q/E or PgUp/PgDn page"));
+        s_hintResetMode = Pc_ResetSettings_InputMode();
+        snprintf(hint2, sizeof(hint2), "%s    %s    %s    %s", Pc_LangQuick("Drag the title to move"),
+                 Pc_LangQuickFill("{key} or Esc close", "{key}", key),
+                 Pc_LangQuick(Pc_ResetSettings_Hint()), Pc_LangQuick("* needs restart"));
+        s_texHint  = qo_bake(hint,  (float)hpx, &s_hintW,  &s_hintH);
+        s_texHint2 = qo_bake(hint2, (float)hpx, &s_hint2W, &s_hint2H);
+        widest = (s_hintW > s_hint2W) ? s_hintW : s_hint2W;
+        if (widest > avail && widest > 0 && avail > 0.0f)
+        {
+            int fit = (int)((float)hpx * avail / (float)widest);
+            if (fit < 6)   fit = 6;
+            if (fit > hpx) fit = hpx;
+            qo_retire(s_texHint);
+            qo_retire(s_texHint2);
+            s_texHint  = qo_bake(hint,  (float)fit, &s_hintW,  &s_hintH);
+            s_texHint2 = qo_bake(hint2, (float)fit, &s_hint2W, &s_hint2H);
+        }
+    }
     if (qo_touch_ui())
     {
         if (!s_texDec) s_texDec = qo_bake("-", (float)px, &s_decW, &s_decH);
         if (!s_texInc) s_texInc = qo_bake("+", (float)px, &s_incW, &s_incH);
     }
-#endif
-    /* Controls footer. It used to run off-screen at some panel widths, so bake
-     * it once at the natural size and, if it overflows, re-bake once scaled to
-     * fit -- the text always ends up inside the panel whatever its width. */
-#if !defined(QO_MOBILE)
-    if (!qo_touch_ui() && !s_texHint)
-    {
-        char  hint[384];
-        float avail = panelW - 2.0f * pad;
-        int   hpx   = (int)(hintH * 0.42f);
-
-        if (hpx < 7) hpx = 7;
-        snprintf(hint, sizeof(hint), "%s    %s    %s", Pc_LangQuick("Up/Down select"),
-                 Pc_LangQuick("Left/Right adjust"), Pc_LangQuick("Q/E or PgUp/PgDn page"));
-        s_hintResetMode = Pc_ResetSettings_InputMode();
-        snprintf(hint + strlen(hint), sizeof(hint) - strlen(hint), "    %s",
-                 Pc_LangQuick(Pc_ResetSettings_Hint()));
-        s_texHint = qo_bake(hint, (float)hpx, &s_hintW, &s_hintH);
-        if (s_texHint && s_hintW > avail && s_hintW > 0 && avail > 0.0f)
-        {
-            int fit = (int)((float)hpx * avail / (float)s_hintW);
-            if (fit < 6)   fit = 6;
-            if (fit > hpx) fit = hpx;
-            s_texHint = qo_bake(hint, (float)fit, &s_hintW, &s_hintH);
-        }
-    }
-#endif
+    else if (!s_texNav[QO_NAV_PREV])
+        qo_bake_nav(s_page, px, panelW - 2.0f * pad);
 
     /* Publish geometry for Update's mouse hit-test. */
     s_vpW = vpW; s_vpH = vpH;
@@ -2835,24 +2866,14 @@ void Pc_QuickOptions_Draw(void)
     s_geoPanelL = panelL; s_geoPanelR = panelR; s_geoRows = nRows;
     s_geoTitleT = panelT; s_geoTitleB = panelT - titleH;
     s_geoPanelB = panelB;
-#if defined(QO_TOUCH_UI)
-    /* The stepper column. 34% of the panel is wide enough that each half is
-     * a comfortable target at this panel size, and narrow enough to leave
-     * the label readable beside it.
-     *
-     * s_geoStepPx is how far a finger drags for ONE step. 3.5% of the panel
-     * means crossing the whole thing is ~28 steps: a slider moves at a
-     * readable pace instead of flying past the value you wanted, and a tap
-     * that rolls a few pixels never registers as a drag at all. */
     if (qo_touch_ui())
     {
         const float stepW = panelW * 0.34f;
 
         s_geoStepL   = panelR - pad * 0.12f - stepW;
         s_geoStepMid = s_geoStepL + stepW * 0.5f;
-        s_geoStepPx  = panelW * 0.035f;
+        s_geoStepPx  = panelW * 0.035f; /* finger travel for one step */
     }
-#endif
 
     qo_build_white();
 
@@ -2914,24 +2935,6 @@ void Pc_QuickOptions_Draw(void)
             qo_quad(s_texWhite, NX(panelL + 4.0f), NY(rowTop), NX(panelR - 4.0f), NY(rowTop - rowH),
                     0.42f, 0.16f, 0.12f, 0.55f * dim);
 
-        if (r->kind == ROW_ACTION && r->extra == QO_A_TOTITLE)
-        {
-            int armed;
-
-            /* Moving off the row drops the arm: it only ever applies to the
-             * row the player is standing on. */
-            if (s_toTitleRow >= 0 && s_toTitleRow != s_sel)
-                s_toTitleRow = -1;
-
-            armed = qo_totitle_live();
-            if (armed != s_toTitleShown)
-            {
-                qo_retire(s_texLabel[i]);
-                s_texLabel[i]  = 0;
-                s_toTitleShown = armed;
-            }
-        }
-
         if (s_texLabel[i] &&
             (s_labelFor[i].kind != r->kind || s_labelFor[i].key != r->key || s_labelFor[i].extra != r->extra ||
              s_labelFor[i].label != r->label || s_labelFor[i].cpage != r->cpage))
@@ -2939,7 +2942,7 @@ void Pc_QuickOptions_Draw(void)
             qo_retire(s_texLabel[i]);
             s_texLabel[i] = 0;
         }
-        if (!s_texLabel[i])
+        if (!s_texLabel[i] && (r->kind != ROW_PAGE || r->extra != 0))
         {
             s_labelFor[i] = *r;
             qo_row_name(r, txt, (int)sizeof(txt));
@@ -2948,6 +2951,10 @@ void Pc_QuickOptions_Draw(void)
 
         if (QO_IS_VALUE_ROW(r->kind))
         {
+            /* Fog Strength does nothing while the volumetric fog stands in for
+             * the game's fog (World Visibility on, a lit place): greyed then. */
+            const float shade = (r->kind == ROW_OPT && r->key && strcmp(r->key, "fog_strength") == 0 &&
+                                 g_PsyX_VolFogTakeover) ? 0.45f : 1.0f;
             qo_row_value(r, txt, (int)sizeof(txt));
             if (s_texValue[i] == 0 || strcmp(txt, s_valueText[i]) != 0)
             {
@@ -2955,78 +2962,81 @@ void Pc_QuickOptions_Draw(void)
                 snprintf(s_valueText[i], sizeof(s_valueText[i]), "%s", txt);
                 s_texValue[i] = qo_bake(txt, (float)px, &s_valueW[i], &s_valueH[i]);
             }
-            /* Label left. A list row's label is a BUTTON (the action lives on
-             * it; the value on the right only browses), drawn as a boxed pill. */
             if (s_texLabel[i])
             {
+                float lx = rtl ? panelR - pad - (float)s_labelW[i] : panelL + pad;
                 tH = (float)s_labelH[i]; tY = rowMid + tH * 0.5f;
-                if (qo_row_is_list(r))
-                {
-                    float bx = qo_rtl() ? panelR - pad - (float)s_labelW[i] : panelL + pad;
-                    float bl = bx - 6.0f, br = bx + (float)s_labelW[i] + 6.0f;
-                    float bt = rowTop - rowH * 0.08f, bb = rowTop - rowH * 0.92f;
-                    float sel = (i == s_sel) ? 1.0f : 0.6f;
-                    qo_quad(s_texWhite, NX(bl), NY(bt), NX(br), NY(bb), 0.47f, 0.11f, 0.08f, 0.55f * sel * dim);
-                    qo_quad(s_texWhite, NX(bl), NY(bt), NX(br), NY(bt - 1.0f), 1.0f, 0.93f, 0.86f, 0.35f * dim);
-                    qo_quad(s_texWhite, NX(bl), NY(bb + 1.0f), NX(br), NY(bb), 1.0f, 0.93f, 0.86f, 0.35f * dim);
-                    qo_quad(s_texWhite, NX(bl), NY(bt), NX(bl + 1.0f), NY(bb), 1.0f, 0.93f, 0.86f, 0.35f * dim);
-                    qo_quad(s_texWhite, NX(br - 1.0f), NY(bt), NX(br), NY(bb), 1.0f, 0.93f, 0.86f, 0.35f * dim);
-                }
-                {
-                    float lx = qo_rtl() ? panelR - pad - (float)s_labelW[i] : panelL + pad;
-
-                    qo_quad(s_texLabel[i], NX(lx), NY(tY), NX(lx + s_labelW[i]), NY(tY - tH),
-                            0.92f, 0.92f, 0.95f, dim);
-                }
+                qo_quad(s_texLabel[i], NX(lx), NY(tY), NX(lx + s_labelW[i]), NY(tY - tH),
+                        0.92f * shade, 0.92f * shade, 0.95f * shade, dim);
             }
             if (s_texValue[i])
             {
-                float vg = (i == s_sel) ? 1.0f : 0.85f;
-                float vr = qo_rtl() ? panelL + pad : panelR - pad - (float)s_valueW[i];
-#if defined(QO_TOUCH_UI)
-                /* Right-aligned against the + rather than the panel edge, so
-                 * the mark sits beside the number instead of on top of it. */
-                if (qo_touch_ui() && !qo_row_is_list(r))
-                    vr = panelR - pad * 0.12f - (float)s_incW - pad * 0.45f
-                       - (float)s_valueW[i];
-#endif
+                float vg = ((i == s_sel) ? 1.0f : 0.85f) * shade;
+                float vr = rtl ? panelL + pad : panelR - pad - (float)s_valueW[i];
+                const int stepper = qo_touch_ui() && !qo_row_is_list(r);
+
+                if (stepper)
+                {
+                    const float mg = (i == s_sel) ? 0.95f : 0.45f;
+                    const float ir = panelR - pad * 0.12f;
+
+                    vr = ir - (float)s_incW - pad * 0.45f - (float)s_valueW[i];
+                    qo_quad(s_texDec, NX(s_geoStepL), NY(rowMid + s_decH * 0.5f),
+                            NX(s_geoStepL + s_decW), NY(rowMid - s_decH * 0.5f), mg, mg, mg, dim);
+                    qo_quad(s_texInc, NX(ir - s_incW), NY(rowMid + s_incH * 0.5f),
+                            NX(ir), NY(rowMid - s_incH * 0.5f), mg, mg, mg, dim);
+                }
                 tH = (float)s_valueH[i]; tY = rowMid + tH * 0.5f;
                 qo_quad(s_texValue[i], NX(vr), NY(tY), NX(vr + s_valueW[i]), NY(tY - tH),
                         vg, vg * 0.85f, vg * 0.45f, dim);
             }
-#if defined(QO_TOUCH_UI)
-            /* Say which half does what. The stepper is the right-hand column,
-             * `-  value  +`, and the half of THAT you tap is the direction it
-             * moves. It used to be the whole row split down the panel's middle,
-             * with the - way over by the label: the number sits on the right, so
-             * every tap near it landed in the raise half and lowering a value
-             * meant tapping the label, which nobody would guess. Dimmed on
-             * unselected rows so a page does not read as a wall of symbols. */
-            /* Not on a list row: that one is not a stepper -- its halves fire
-             * and cycle -- so - and + would describe the wrong gesture. */
-            if (qo_touch_ui() && !qo_row_is_list(r))
-            {
-                const float mg = (i == s_sel) ? 0.95f : 0.45f;
+        }
+        else if (r->kind == ROW_PAGE && r->extra == 0)
+        {
+            /* [R] Previous  /  Next [L]    (previous page  /  next page),
+             * centred as one line, each piece on the row's middle. */
+            const int ltrOrder[] = { s_navPadIcons ? QO_NAV_PAD_L : QO_NAV_ICON_R, QO_NAV_PREV, QO_NAV_SLASH,
+                                     QO_NAV_NEXT, s_navPadIcons ? QO_NAV_PAD_R : QO_NAV_ICON_L, QO_NAV_DEST };
+            const float ltrGap[] = { 0.30f, 0.45f, 0.45f, 0.30f, 0.90f, 0.0f };
+            int   order[6];
+            float gap[6];
+            float total = 0.0f, x;
+            int   k;
 
-                if (s_texDec)
-                    qo_quad(s_texDec, NX(s_geoStepL), NY(rowMid + s_decH * 0.5f),
-                            NX(s_geoStepL + s_decW), NY(rowMid - s_decH * 0.5f),
-                            mg, mg, mg, dim);
-                if (s_texInc)
-                    qo_quad(s_texInc, NX(panelR - pad * 0.12f - s_incW), NY(rowMid + s_incH * 0.5f),
-                            NX(panelR - pad * 0.12f), NY(rowMid - s_incH * 0.5f),
-                            mg, mg, mg, dim);
+            /* RTL reads the same row from the right edge, so the pieces go in
+             * reverse with each gap still between the same two pieces. */
+            for (k = 0; k < 6; k++)
+            {
+                order[k] = rtl ? ltrOrder[5 - k] : ltrOrder[k];
+                gap[k]   = rtl ? (k < 5 ? ltrGap[4 - k] : 0.0f) : ltrGap[k];
             }
-#endif
+            for (k = 0; k < 6; k++)
+                total += (float)s_navW[order[k]] + gap[k] * (float)s_navPx;
+            x = panelL + (panelW - total) * 0.5f;
+            for (k = 0; k < 6; k++)
+            {
+                const int   p    = order[k];
+                const int   icon = (p == QO_NAV_ICON_R || p == QO_NAV_ICON_L ||
+                                    p == QO_NAV_PAD_L  || p == QO_NAV_PAD_R);
+                const float c    = (p == QO_NAV_DEST) ? 0.62f : (p == QO_NAV_SLASH) ? 0.55f : 1.0f;
+
+                if (s_texNav[p])
+                {
+                    tH = (float)s_navH[p]; tY = rowMid + tH * 0.5f;
+                    if (icon)
+                        qo_quad(s_texNav[p], NX(x), NY(tY), NX(x + s_navW[p]), NY(tY - tH),
+                                0.92f, 0.92f, 0.95f, dim);
+                    else
+                        qo_quad(s_texNav[p], NX(x), NY(tY), NX(x + s_navW[p]), NY(tY - tH),
+                                0.80f * c, 0.85f * c, 0.95f * c, dim);
+                }
+                x += (float)s_navW[p] + gap[k] * (float)s_navPx;
+            }
         }
         else if (s_texLabel[i])
         {
-            /* An action row reads as a setting you pick, so it starts where
-             * every option label starts; Previous/Next and Close are the
-             * panel's own furniture and stay centred. */
-            float lx = (r->kind == ROW_ACTION)
-                     ? panelL + pad
-                     : panelL + (panelW - (float)s_labelW[i]) * 0.5f;
+            /* Action row, centred. */
+            float lx = panelL + (panelW - (float)s_labelW[i]) * 0.5f;
             tH = (float)s_labelH[i]; tY = rowMid + tH * 0.5f;
             qo_quad(s_texLabel[i], NX(lx), NY(tY), NX(lx + s_labelW[i]), NY(tY - tH),
                     0.80f, 0.85f, 0.95f, dim);
@@ -3036,8 +3046,14 @@ void Pc_QuickOptions_Draw(void)
     if (s_texHint)
     {
         float hx = panelL + (panelW - (float)s_hintW) * 0.5f;
-        float hy = panelB + hintH * 0.72f;
+        float hy = panelB + hintH * 0.88f;
         qo_quad(s_texHint, NX(hx), NY(hy), NX(hx + s_hintW), NY(hy - s_hintH), 0.7f, 0.7f, 0.75f, dim);
+    }
+    if (s_texHint2)
+    {
+        float hx = panelL + (panelW - (float)s_hint2W) * 0.5f;
+        float hy = panelB + hintH * 0.46f;
+        qo_quad(s_texHint2, NX(hx), NY(hy), NX(hx + s_hint2W), NY(hy - s_hint2H), 0.7f, 0.7f, 0.75f, dim);
     }
 
     s_resetBtn[2] = 0.0f;
@@ -3054,32 +3070,22 @@ void Pc_QuickOptions_Draw(void)
         {
             qo_retire(s_texResetRing); s_texResetRing = 0;
             qo_retire(s_texResetR);    s_texResetR    = 0;
-            qo_retire(s_texResetHint); s_texResetHint = 0;
         }
         if (!s_texResetRing)
         {
-            /* A ring drawn straight at its on-screen size, white with a faint
-             * fill so the R reads over any row behind it. */
-            unsigned char* rgba = (unsigned char*)malloc((size_t)d * d * 4);
+            enum { RING_SRC = 64 };
+            static unsigned char ring[RING_SRC * RING_SRC];
             int x, y;
 
-            if (rgba != NULL)
-            {
-                for (y = 0; y < d; y++)
-                    for (x = 0; x < d; x++)
-                    {
-                        float fx = (float)x + 0.5f - d * 0.5f, fy = (float)y + 0.5f - d * 0.5f;
-                        float dist = sqrtf(fx * fx + fy * fy), outer = d * 0.5f - 0.5f, w = d * 0.09f + 1.0f;
-                        float a = (dist > outer + 0.5f) ? 0.0f
-                                : (dist >= outer - w) ? fminf(1.0f, outer + 0.5f - dist) : 0.28f;
-                        unsigned char* px = &rgba[(y * d + x) * 4];
-                        px[0] = px[1] = px[2] = 255;
-                        px[3] = (unsigned char)(a * 255.0f);
-                    }
-                s_texResetRing = qo_upload_rgba(rgba, d, d, 0);
-                s_resetRingW = s_resetRingH = d;
-                free(rgba);
-            }
+            for (y = 0; y < RING_SRC; y++)
+                for (x = 0; x < RING_SRC; x++)
+                {
+                    float fx = (float)x + 0.5f - RING_SRC * 0.5f, fy = (float)y + 0.5f - RING_SRC * 0.5f;
+                    float dist = sqrtf(fx * fx + fy * fy);
+                    ring[y * RING_SRC + x] = (dist <= RING_SRC * 0.5f - 1.0f && dist >= RING_SRC * 0.5f - 6.0f) ? 255
+                                           : (dist < RING_SRC * 0.5f - 6.0f ? 70 : 0);
+                }
+            s_texResetRing = qo_bake_icon(ring, RING_SRC, d, &s_resetRingW, &s_resetRingH);
             s_texResetR    = qo_bake("R", r * 1.1f, &s_resetRW, &s_resetRH);
         }
         qo_quad(s_texResetRing, NX(cx - r), NY(cy + r), NX(cx + r), NY(cy - r), 0.92f, 0.92f, 0.95f, dim);
@@ -3108,8 +3114,8 @@ void Pc_QuickOptions_Draw(void)
             }
             s_ddTexKey = key;
         }
-        float ddL = qo_rtl() ? panelL + 4.0f : panelL + panelW * 0.5f;
-        float ddR = qo_rtl() ? panelL + panelW * 0.5f : panelR - 4.0f;
+        float ddL = rtl ? panelL + 4.0f : panelL + panelW * 0.5f;
+        float ddR = rtl ? panelL + panelW * 0.5f : panelR - 4.0f;
         float ddTop = listT - (float)(s_ddRow + 1) * rowPitch + rowPitch * 0.08f;
         float ddH = rowH;
         int   k;
@@ -3134,8 +3140,7 @@ void Pc_QuickOptions_Draw(void)
             if (s_ddTex[e])
             {
                 float ty = et - (ddH - (float)s_ddH[e]) * 0.5f;
-                float tx = qo_rtl() ? ddR - 10.0f - (float)s_ddW[e] : ddL + 10.0f;
-
+                float tx = rtl ? ddR - 10.0f - (float)s_ddW[e] : ddL + 10.0f;
                 qo_quad(s_ddTex[e], NX(tx), NY(ty), NX(tx + s_ddW[e]), NY(ty - s_ddH[e]),
                         e == s_ddSel ? 1.0f : 0.85f, 0.9f, 0.9f, dim);
             }

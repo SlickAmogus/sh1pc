@@ -53,10 +53,14 @@ endif()
 # headers at build time and nothing is bundled or linked. See the ffmpeg section below.
 option(SH_FMV_FFMPEG "Enable ffmpeg FMV fallback decoder (h264/h265/vp9/av1, mp4/mkv/webm)" ${SH_DESKTOP_FEATURE_DEFAULT})
 # The volumetric fog (see pc_config.h). OFF builds without the setting, its
-# presets and its menu rows. Off on web and mobile: PsyX_volfog.cpp draws it
-# only under RENDERER_OGL, and the presets would otherwise trade the game's
-# fog and the far town for a fog the GLES renderer cannot show.
-option(SH_VOLFOG "Volumetric fog setting" ${SH_DESKTOP_FEATURE_DEFAULT})
+# presets and its menu rows. The browser's WebGL 2 draws it too (the rows hide
+# where the browser has no float render targets); still off on phones.
+if(EMSCRIPTEN)
+    set(SH_VOLFOG_DEFAULT ON)
+else()
+    set(SH_VOLFOG_DEFAULT ${SH_DESKTOP_FEATURE_DEFAULT})
+endif()
+option(SH_VOLFOG "Volumetric fog setting" ${SH_VOLFOG_DEFAULT})
 if(SH_VOLFOG)
     add_compile_definitions(SH_VOLFOG=1)
 endif()
