@@ -13,7 +13,8 @@
   ],
   "start": {
     "program": ["SilentHillPC.exe", "SilentHillPC"],
-    "args": ["--game={input:game}"]
+    "args": ["--game={input:game}"],
+    "opens": "game"
   },
   "saves": ["{install}/gamedata/save"]
 }
