@@ -2419,7 +2419,7 @@ static void Options_PcOptionsMenu_EntryStringsDraw(void)
         snprintf(hint, sizeof(hint), "%s", Pc_ResetSettings_Hint());
         for (c = hint; *c; c++)
             if (*c == ' ') *c = '_';
-        w = (Pc_LangMenuTextWidth(hint) * 3) / 5;
+        w = (Pc_LangMenuTextWidth(Pc_LangMenuText(hint)) * 3) / 5;
         Gfx_StringSetColor(g_PcOptResetConfirmActive ? StringColorId_Red : StringColorId_White);
         Pc_StringScaleSet(Q12(0.6f));
         Gfx_StringSetPosition(PC_AR_USA(8 + w, 320 - 8 - w), strPos.vy + 4);
