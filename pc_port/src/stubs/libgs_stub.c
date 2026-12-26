@@ -287,6 +287,8 @@ void GsDrawOt(GsOT *ot)
 #ifdef SH_PC_PORT
         extern int g_currentOTBucketCount;
         extern void PsyX_ClearGteDepthTable(void);
+        extern void Pc_KanjiFlush(void);
+        Pc_KanjiFlush();
         g_currentOTBucketCount = 1 << ot->length;
         PsyX_ClearGteDepthTable();
 

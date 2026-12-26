@@ -1576,12 +1576,13 @@ int Font_HiresGridLive(void)
 int Font_IsTextGlyphPrim(int tpage, int clut)
 {
     extern int Pc_KanjiClutId(void);
+    extern int Pc_KanjiHiresActive(void);
     extern int Pc_RuActive(void);
     const int  c = clut & 0xFFFF;
 
     (void)tpage;
     if (c == Pc_KanjiClutId())
-        return 1;
+        return Pc_KanjiHiresActive() ? 0 : 1;
     /* An HD Cyrillic font is drawn art with real edges, and smooths like the
      * Latin one. */
     return c == ((GRID_CLUT_Y << 6) | (GRID_CLUT_X >> 4)) &&
