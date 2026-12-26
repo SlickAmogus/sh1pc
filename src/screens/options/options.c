@@ -384,6 +384,9 @@ static const s_PcOpt PCOPT_G[] = {
  * Eleven rows is what a page holds. */
 static const s_PcOpt PCOPT_X[] = {
     { "Tone_Mapping",      &g_PcConfig.tonemap,           "tonemap",                VAL_TONE,  4, LBL_TONE,  &g_cfg_tonemap, 1, PCK_INT },
+#if defined(__EMSCRIPTEN__) && SH_VOLFOG
+    { "Volumetric_Fog",    &g_PcConfig.volFog,            "vol_fog",                VAL_ONOFF, 2, LBL_ONOFF, NULL, 1, PCK_INT },
+#endif
     /* Not offered on a phone, as before the row moved here. */
 #if !defined(__ANDROID__) && !defined(SH_IOS)
     { "Disable_Culling",   &g_PcConfig.disableCulling,    "disable_culling",        VAL_ONOFF, 2, LBL_ONOFF, NULL, 1, PCK_INT },
@@ -657,6 +660,9 @@ static const s_PcOpt PCOPT_SG[] = {
     { "Dithering",      NULL, NULL, NULL, 0, NULL, NULL, 1, PCK_SDITHER },
     { "Post_Process",   &g_PcConfig.postProcess,        "post_process",         VAL_POST,  9, LBL_POST,  NULL,                          1, PCK_POST   },
     { "Tone_Mapping",   &g_PcConfig.tonemap,            "tonemap",              VAL_TONE,  4, LBL_TONE,  &g_cfg_tonemap,                1, PCK_INT    },
+#if defined(__EMSCRIPTEN__) && SH_VOLFOG
+    { "Volumetric_Fog",    &g_PcConfig.volFog,            "vol_fog",                VAL_ONOFF, 2, LBL_ONOFF, NULL, 1, PCK_INT },
+#endif
     { "Next_Page",      NULL,                           NULL,                   NULL,      0, NULL,      NULL,                          0, PCK_NEXT   },
     { "Back",           NULL,                           NULL,                   NULL,      0, NULL,      NULL,                          0, PCK_BACK   },
 };

@@ -81,7 +81,7 @@ typedef enum
 
 /* The volumetric fog: at 0 its setting is ignored and it is out of the
  * presets and menus. Set by the CMake option SH_VOLFOG (on by default on
- * desktop, off on web and mobile, whose GLES renderer cannot draw it). */
+ * desktop and web, off on phones). */
 #ifndef SH_VOLFOG
 #define SH_VOLFOG 0
 #endif
