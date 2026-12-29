@@ -30,7 +30,8 @@ jobs:
     # 22.04 links against an older glibc than ubuntu-latest (24.04), so the binary
     # runs on a wider range of distros.
     runs-on: ubuntu-22.04
-    # The whole job is ~2.5 minutes; anything past this is a hang, not work.
+    # The whole job is ~2.5 minutes, a few more when the bundled libraries are not
+    # cached; anything past this is a hang, not work.
     timeout-minutes: 20
 
     steps:
@@ -51,7 +52,26 @@ jobs:
           sudo apt-get install -y --no-install-recommends $APT_NET \
             build-essential cmake ninja-build pkg-config \
             libsdl2-dev libopenal-dev libjpeg-dev \
-            libgl1-mesa-dev libglu1-mesa-dev
+            libgl1-mesa-dev libglu1-mesa-dev \
+            curl g++-12 libpipewire-0.3-dev libxtst-dev
+
+      # The libraries players would otherwise have to install: OpenAL, and SDL3
+      # behind sdl2-compat as on Windows (pc_port/sdl/README.md). Built from pinned
+      # releases, then cached until the script changes. A cache that fails or
+      # stalls only means building them again.
+      - name: Restore the bundled libraries
+        id: libs
+        timeout-minutes: 3
+        continue-on-error: true
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/linux-libs/out
+          key: linux-libs-${{ hashFiles('tools/build_linux_libs.sh') }}
+
+      - name: Build the bundled libraries
+        if: steps.libs.outputs.cache-hit != 'true'
+        timeout-minutes: 10
+        run: bash tools/build_linux_libs.sh "$RUNNER_TEMP/linux-libs"
 
       # The ffmpeg FMV fallback needs ffmpeg 6+ headers at build time. jammy only
       # ships 4.4, which predates AVChannelLayout/swr_alloc_set_opts2, so unpack
@@ -129,16 +149,27 @@ jobs:
           cp -r pc_port/assets/. "$STAGE/"
           # librashader for the shader preset looks (pc_port/CMakeLists.txt).
           cp pc_port/librashader/linux/librashader.so "$STAGE/"
-          # Runtime note for users (SDL2/OpenAL are system libs, not bundled).
+          # SDL, OpenAL and libusb with their licences (tools/build_linux_libs.sh).
+          cp -r "$RUNNER_TEMP/linux-libs/out/." "$STAGE/"
+          # They have to be found in the folder itself, not on this runner. ldd
+          # does not show SDL3, which libSDL2 opens when it is loaded.
+          for so in libSDL2-2.0.so.0 libopenal.so.1; do
+            ldd "$STAGE/SilentHillPC" | grep -F "$so => $STAGE/$so"
+          done
+          LD_DEBUG=files LD_PRELOAD="$STAGE/libSDL2-2.0.so.0" /bin/true 2>&1 |
+            grep -F "calling init: $STAGE/libSDL3.so.0"
+          test -f "$STAGE/libusb-1.0.so.0"
           cat > "$STAGE/README-linux.txt" <<'EOF'
           Silent Hill PC Port — Linux x64
           Requires the original disc image in gamedata/ (not included).
-          Runtime dependencies (install via your package manager):
-            SDL2, OpenAL (libopenal1), OpenGL drivers
-            Debian/Ubuntu:  sudo apt install libsdl2-2.0-0 libopenal1
-            Fedora/Nobara:  sudo dnf install SDL2 openal-soft
-            Arch:           sudo pacman -S sdl2 openal
+          SDL and OpenAL are included; there is nothing to install besides
+          your OpenGL drivers.
           Run:  ./SilentHillPC
+
+          Bundled libraries, unmodified (licence texts in licenses/):
+            SDL 3 and sdl2-compat (zlib)   https://github.com/libsdl-org
+            OpenAL Soft and libusb (LGPL)  the exact source is linked at the
+                                           top of each licence text
           EOF
           tar -C "$RUNNER_TEMP" -czf "$RUNNER_TEMP/SHPC-linux-x64.tar.gz" SHPC-linux-x64
 
