@@ -8,7 +8,13 @@
       "id": "game",
       "label": "Your Silent Hill PlayStation disc image (.bin). The USA (SLUS-00707), Europe (SLES-01514) and Japan (SLPM-86192) releases all work.",
       "formats": [{ "type": "file" }],
-      "check": { "ids": ["SLUS-00707", "SLES-01514", "SLPM-86192"] }
+      "check": { "ids": ["SLUS-00707", "SLES-01514", "SLPM-86192"] },
+      "dumps": [
+        { "name": "USA", "size": 616494480, "crc32": "1d4a3ff7" },
+        { "name": "Europe", "size": 634877712, "crc32": "1788aa2e" },
+        { "name": "Japan", "size": 616503888, "crc32": "d1573bed" },
+        { "name": "Japan (Rev 1)", "size": 616506240, "crc32": "d6d00b17" }
+      ]
     }
   ],
   "start": {
@@ -16,5 +22,8 @@
     "args": ["--game={input:game}"],
     "opens": "game"
   },
-  "saves": ["{install}/gamedata/save"]
+  "saves": ["{install}/gamedata/save"],
+  "folders": { "mods": [{ "path": "{install}/gamedata/texturemods" }] },
+  "actions": [{ "id": "mods", "label": "Open Texture Packs Folder", "open": "mods" }],
+  "handles_discord_presence": true
 }
