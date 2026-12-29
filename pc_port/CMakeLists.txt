@@ -371,6 +371,21 @@ if(WIN32 AND SH_SDL3_RUNTIME AND EXISTS "${CMAKE_SOURCE_DIR}/sdl/SDL3.dll")
     )
 endif()
 
+# The Linux download carries SDL and OpenAL beside the program
+# (tools/build_linux_libs.sh, which also says why DT_RPATH). A build without
+# them there takes the system's, as before.
+if(UNIX AND NOT APPLE AND NOT ANDROID AND NOT EMSCRIPTEN)
+    # The install run path for the build too: CMake ends a build one with a ":",
+    # which is the current folder. USE_LINK_PATH keeps libraries it links from
+    # elsewhere working.
+    set_target_properties(SilentHillPC PROPERTIES
+        INSTALL_RPATH "$ORIGIN"
+        INSTALL_RPATH_USE_LINK_PATH ON
+        BUILD_WITH_INSTALL_RPATH ON
+    )
+    target_link_options(SilentHillPC PRIVATE "LINKER:--disable-new-dtags")
+endif()
+
 # Game-specific defines (only on our target, NOT PsyCross)
 target_compile_definitions(SilentHillPC PRIVATE
     VER_${SH_VERSION}
