@@ -78,8 +78,8 @@ Running with `-NoPause` or `-DryRun` skips the prompt and always falls back to
 the newest successful build non-interactively (unattended use).
 
 Notes:
-- Linux/macOS binaries dynamically link system SDL2/OpenAL (not bundled); each
-  artifact ships a `README-{linux,macos}.txt` listing the runtime deps.
+- The Linux and macOS archives bring SDL and OpenAL along; each ships a
+  `README-{linux,macos}.txt` with what is left to do.
 - The macOS arm64 binary is unsigned — Gatekeeper warns; users clear quarantine
   with `xattr -dr com.apple.quarantine SilentHillPC`.
 

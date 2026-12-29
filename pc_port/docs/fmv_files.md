@@ -162,8 +162,8 @@ The "static" packages contain no DLLs at all, so they will not work.
 #### Linux
 
 Install your distribution's ffmpeg. The port loads it from the system
-library folders (`libavcodec.so.62`, `.so.61` or `.so.60`); copying the
-libraries next to the game does **not** work on Linux.
+library folders (`libavcodec.so.62`, `.so.61` or `.so.60`). Copying the
+libraries next to the game is not supported on Linux.
 
 | Distribution | Command | Notes |
 |--------------|---------|-------|
