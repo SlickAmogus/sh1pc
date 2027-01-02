@@ -4005,6 +4005,9 @@ void func_800DCD94(MATRIX* mat, VECTOR3* pos) // 0x800DCD94
     mat->t[0] = Q12_TO_Q8(pos->vx - D_800F48A8.positionX);
     mat->t[1] = Q12_TO_Q8(pos->vy);
     mat->t[2] = Q12_TO_Q8(pos->vz - D_800F48A8.positionZ);
+#ifdef SH_PC_PORT
+    PGXP_MatrixRegisterTranslationQ12(mat, pos->vx - D_800F48A8.positionX, pos->vy, pos->vz - D_800F48A8.positionZ);
+#endif
 }
 
 void func_800DCDDC(s_800F3DAC* arg0, const VECTOR3* arg1, const VECTOR3* arg2) // 0x800DCDDC

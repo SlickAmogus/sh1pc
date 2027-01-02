@@ -909,6 +909,9 @@ void func_8008EA68(SVECTOR* arg0, VECTOR3* posXz, q19_12 posY) // 0x8008EA68
     sp50.coord.t[0] = Q12_TO_Q8(posXz->vx);
     sp50.coord.t[1] = Q12_TO_Q8(posY);
     sp50.coord.t[2] = Q12_TO_Q8(posXz->vz);
+#ifdef SH_PC_PORT
+    PGXP_MatrixRegisterTranslationQ12(&sp50.coord, posXz->vx, posY, posXz->vz);
+#endif
 
     Vw_CoordToViewSpaceMatrix(&sp50, &spA0);
     SetRotMatrix(&spA0);

@@ -815,6 +815,9 @@ void Game_NpcUpdate(void) // 0x80038354
                             statueBc->coord.t[0] = Q12_TO_Q8(npc->position.vx);
                             statueBc->coord.t[1] = Q12_TO_Q8(npc->position.vy);
                             statueBc->coord.t[2] = Q12_TO_Q8(npc->position.vz);
+#ifdef SH_PC_PORT
+                            PGXP_MatrixRegisterTranslationQ12(&statueBc->coord, npc->position.vx, npc->position.vy, npc->position.vz);
+#endif
                             statueBc->flg = 0;
                         }
 #ifdef SH_PC_PORT

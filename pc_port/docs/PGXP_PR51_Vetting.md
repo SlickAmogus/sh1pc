@@ -106,3 +106,59 @@ conclusion. 40 confirmed findings: 5 critical, 13 major, 22 minor.
 - No overlap with the parallel texture session's files (hires_override.c,
   tex_pack.c, fsqueue_3.c, terrain.h untouched), but PsyX_GPU.cpp /
   PsyX_render.cpp are shared surfaces — coordinate merges.
+
+## Status (2027-01-02)
+
+- **Phase A** landed in PsyCross as planned (twin layer on flat generation-stamped
+  tables, every entry point gated on `g_PsxUsePgxp`), and the depth half went in
+  separately with a different design — see Port_Fixes_Index.md, "PGXP depth
+  channel" (2026-07-27). The `pgxp-depth-wip` branch is superseded.
+- **Phase B, transform half** landed 2027-01-02. Until then nothing in the game
+  registered an exact value, so every twin was the rounded matrix again: each
+  model's view translation was still rounded to a whole Q8 unit on its own
+  (`gte_rtirtr` in `Vw_MultiplyAndTransformMatrix`), which moves neighbouring
+  world pieces against each other by up to a unit as the camera moves. Now fed:
+  the rotation builders in `math_impl.c` (exact formulas checked against the
+  integer matrices, within 2.6 LSB over 400k random angles), `TransposeMatrix`,
+  the camera position (`vc_main.c`, `vw_main.c`), the whole
+  `vw_calc.c` chain (hierarchy, world-screen matrix, view-space matrix), and the
+  Q12 root position of the player, NPCs, enemies (`Math_MatrixTransform`) and the
+  particle, water and boss-effect anchors. A/B in game: `PGXPDBG 16` turns the
+  exact path off.
+- **Not taken from Phase B**: the `worldpos` write-back (gameplay state), the
+  dynamic-vertex twins (`PGXP_VectorRegisterQ12`; nothing latches them, the
+  `gte_ldv*` macros carry no hook), `Shadow_CopyScreenOffset` and the manual
+  projection side channel (snow went its own way, `Shadow_SpriteCorners`), and
+  every depth hook of the PR.
+
+### World depth rule 2 (2027-01-02)
+
+With PGXP on, opaque static world was drawn `GL_ALWAYS`: paint order alone
+decided, as on the PlayStation, which sorts a face by its farthest corner. Two
+faces that meet at an edge then trade places as the camera moves (the top of a
+crate and the side of the crate stacked on it), and for a frame the hidden one
+shows through. `worlddepth 0` (`GL_LEQUAL`) cures that and breaks coplanar
+faces, because depth is view Z interpolated straight across the screen: exact
+at a corner and too far inside a face by up to `(sqrt(zFar) - sqrt(zNear))^2`.
+
+`worlddepth 2`, now the default, draws each batch of precise world faces twice:
+depth alone, then colour with every face pulled toward the eye by 2 view units
+and no depth written. A face is dropped only where it is more than that behind
+the nearest surface; anything closer keeps paint order, so coplanar faces
+behave as under rule 1. Faces without a precise projection stay on rule 1.
+`worlddepth 1` is the old behaviour. The rooms that `game_main.c` switches to
+rule 0 are unchanged.
+
+The first version gave each face its interpolation error as slack on top of 8
+units. On a floor tile that is tens of units, more than the gap between the
+tile and the wall standing on it where the tile runs a little way in under the
+wall: the strip behind the wall showed or hid as the two changed places in the
+paint order. Faces with per-vertex depth now write `gl_FragDepth` from a
+perspective-interpolated varying (`v_z`, `GPU_FRAGMENT_DEPTH`), which is the
+face's view Z at every pixel, so the error term is gone and the slack is the
+constant above. The characters' per-vertex depth goes the same way. Depth is
+per pixel and not per sample for these faces under MSAA, and the shaders no
+longer get the early depth test.
+
+Not run in game on the machine it was written on: compile-checked, and all
+five shaders checked with glslangValidator as GLSL 1.40 and GLSL ES 3.00.
