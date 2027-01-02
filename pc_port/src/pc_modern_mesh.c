@@ -125,6 +125,29 @@ typedef struct PcModernMeshEntry
 
 static PcModernMeshEntry s_registry[PC_MODERN_MESH_REGISTRY_MAX];
 static int s_registryCount;
+
+/* Per-emit snapshot ring so the SAME item (e.g. equipped Handgun drawn in
+ * BOTH the roulette box and the Equipment slot in one frame) never overwrites
+ * its own earlier expanded vertices before the OT drains. */
+#define PC_MODERN_EMIT_RING_MAX 16
+#define PC_MODERN_EMIT_HANDLE_FLAG 0x40000000u
+typedef struct PcModernEmitSnapshot
+{
+    GrModernVertex* vertices;
+    unsigned short* sz;
+    int             cap;
+    int             count;
+    u32             texture;
+    int             format;
+    int             nativeWidth;
+    int             nativeHeight;
+    int             offsetX;
+    int             offsetY;
+    int             hiresWidth;
+    int             hiresHeight;
+} PcModernEmitSnapshot;
+static PcModernEmitSnapshot s_emitRing[PC_MODERN_EMIT_RING_MAX];
+static int s_emitRingNext = 0;
 /* Most recent successful Find. Selection state only -- it no longer owns any
  * draw payload, so a later Find cannot invalidate an earlier item's geometry. */
 static PcModernMeshEntry* s_activeEntry;
@@ -137,6 +160,7 @@ enum
 };
 
 extern FILE* Pc_LooseFOpen(const char* path, const char* mode);
+extern const char* Pc_StoryMod_ItemModelPath(int fileIdx);
 
 static int ModernMesh_Fail(char* error, size_t capacity, const char* text)
 {
@@ -191,10 +215,10 @@ static int ModernMesh_Path(s32 fileIdx, char* out, size_t outSize)
     return snprintf(out, outSize, "gamedata/load/%s/%s", strippedFolder, name) < (int)outSize;
 }
 
-static long ModernMesh_ProbeSize(const char* path)
+static long ModernMesh_ProbeSizeEx(const char* path, int isModPath)
 {
     long size = -1;
-    FILE* file = Pc_LooseFOpen(path, "rb");
+    FILE* file = isModPath ? fopen(path, "rb") : Pc_LooseFOpen(path, "rb");
 
     if (file == NULL)
     {
@@ -208,10 +232,15 @@ static long ModernMesh_ProbeSize(const char* path)
     return size;
 }
 
-static void* ModernMesh_Read(const char* path, long size)
+static long ModernMesh_ProbeSize(const char* path)
+{
+    return ModernMesh_ProbeSizeEx(path, 0);
+}
+
+static void* ModernMesh_ReadEx(const char* path, long size, int isModPath)
 {
     void* bytes;
-    FILE* file = Pc_LooseFOpen(path, "rb");
+    FILE* file = isModPath ? fopen(path, "rb") : Pc_LooseFOpen(path, "rb");
 
     if (file == NULL)
     {
@@ -225,6 +254,11 @@ static void* ModernMesh_Read(const char* path, long size)
     }
     fclose(file);
     return bytes;
+}
+
+static void* ModernMesh_Read(const char* path, long size)
+{
+    return ModernMesh_ReadEx(path, size, 0);
 }
 
 static int ModernMesh_NodeReachable(const cgltf_scene* scene, const cgltf_node* wanted,
@@ -818,12 +852,24 @@ const PcModernMesh* Pc_ModernMesh_Find(s32 fileIdx)
     cgltf_data* data = NULL;
     int i;
 
+    const char* modPath;
+    int isModPath = 0;
+
     s_activeEntry = NULL;
-    if (!g_PcConfig.allowLooseFiles)
-        return NULL;
-    if (fileIdx < 0 || fileIdx >= FS_FILE_COUNT || !ModernMesh_Path(fileIdx, path, sizeof(path)))
-        return NULL;
-    size = ModernMesh_ProbeSize(path);
+    modPath = Pc_StoryMod_ItemModelPath(fileIdx);
+    if (modPath != NULL && modPath[0] != '\0')
+    {
+        snprintf(path, sizeof(path), "%s", modPath);
+        isModPath = 1;
+    }
+    else
+    {
+        if (!g_PcConfig.allowLooseFiles)
+            return NULL;
+        if (fileIdx < 0 || fileIdx >= FS_FILE_COUNT || !ModernMesh_Path(fileIdx, path, sizeof(path)))
+            return NULL;
+    }
+    size = ModernMesh_ProbeSizeEx(path, isModPath);
     if (size < 0)
         return NULL;
     if (size == 0 || (unsigned long)size > PC_MODERN_MESH_MAX_FILE_BYTES)
@@ -847,7 +893,7 @@ const PcModernMesh* Pc_ModernMesh_Find(s32 fileIdx)
         SH_DBG("[MODERN_MESH] registry full; native item model for %s", path);
         return NULL;
     }
-    bytes = ModernMesh_Read(path, size);
+    bytes = ModernMesh_ReadEx(path, size, isModPath);
     if (bytes == NULL)
     {
         SH_DBG("[MODERN_MESH] read failed: %s", path);
@@ -1037,10 +1083,57 @@ static int ModernMesh_Expand(PcModernMeshEntry* entry, int tpage, int clut)
             vertex->ppx = vertex->x;
             vertex->ppy = vertex->y;
             vertex->ppw = (float)z;
-            vertex->vsx = (float)x;
-            vertex->vsy = (float)y;
-            vertex->vsz = (float)z;
+            /* Inventory/pickup GLBs are lit by the inventory spotlight below, NOT
+             * the in-game room's flashlight beam. Keeping vsz=0 skips PsyX's
+             * u_flashlightOn dimming branch (if (flP.z > 0.0)) so GLB items stay
+             * equally bright day or night, matching retail TMD items. */
+            vertex->vsx = 0.0f;
+            vertex->vsy = 0.0f;
+            vertex->vsz = 0.0f;
             entry->drawSz[output++] = (unsigned short)z;
+
+            /* Authentic PS1 inventory spotlight shading per triangle so custom GLB
+             * items catch the same bright directional shine as retail TMD items. */
+            if ((output % 3) == 0)
+            {
+                GrModernVertex* v0 = &entry->drawVertices[output - 3];
+                GrModernVertex* v1 = &entry->drawVertices[output - 2];
+                GrModernVertex* v2 = &entry->drawVertices[output - 1];
+                double e1x = (double)v1->x - (double)v0->x;
+                double e1y = (double)v1->y - (double)v0->y;
+                double e1z = (double)v1->ppw - (double)v0->ppw;
+                double e2x = (double)v2->x - (double)v0->x;
+                double e2y = (double)v2->y - (double)v0->y;
+                double e2z = (double)v2->ppw - (double)v0->ppw;
+                double fnx = e1y * e2z - e1z * e2y;
+                double fny = e1z * e2x - e1x * e2z;
+                double fnz = e1x * e2y - e1y * e2x;
+                double flen = sqrt(fnx * fnx + fny * fny + fnz * fnz);
+                double shade = 1.35;
+                if (flen > 1e-6)
+                {
+                    double dot;
+                    double spec;
+                    fnx /= flen; fny /= flen; fnz /= flen;
+                    dot = fabs(fnx * -0.35 + fny * -0.48 + fnz * -0.80);
+                    spec = dot * dot;
+                    spec = spec * spec * spec;
+                    shade = 0.85 + 0.85 * dot + 0.35 * spec;
+                }
+                {
+                    int k;
+                    for (k = 0; k < 3; k++)
+                    {
+                        GrModernVertex* vk = &entry->drawVertices[output - 3 + k];
+                        double rr = (double)vk->r * shade;
+                        double gg = (double)vk->g * shade;
+                        double bb = (double)vk->b * shade;
+                        vk->r = (unsigned char)(rr > 255.0 ? 255.0 : rr);
+                        vk->g = (unsigned char)(gg > 255.0 ? 255.0 : gg);
+                        vk->b = (unsigned char)(bb > 255.0 ? 255.0 : bb);
+                    }
+                }
+            }
         }
     }
     entry->drawCount = (int)output;
@@ -1164,6 +1257,39 @@ int Pc_ModernMesh_Emit(void* object, void* orderingTable, int shift)
         bucket = 1;
     if (bucket >= (1 << ot->length))
         bucket = (1 << ot->length) - 1;
+    {
+        int snapIdx = s_emitRingNext++ & (PC_MODERN_EMIT_RING_MAX - 1);
+        PcModernEmitSnapshot* snap = &s_emitRing[snapIdx];
+        if (entry->drawCount > snap->cap)
+        {
+            GrModernVertex* nv = (GrModernVertex*)realloc(snap->vertices, (size_t)entry->drawCount * sizeof(*nv));
+            unsigned short* ns = (unsigned short*)realloc(snap->sz, (size_t)entry->drawCount * sizeof(*ns));
+            if (nv != NULL) snap->vertices = nv;
+            if (ns != NULL) snap->sz = ns;
+            if (nv != NULL && ns != NULL) snap->cap = entry->drawCount;
+        }
+        if (snap->vertices != NULL && snap->sz != NULL && entry->drawCount <= snap->cap)
+        {
+            memcpy(snap->vertices, entry->drawVertices, (size_t)entry->drawCount * sizeof(*snap->vertices));
+            memcpy(snap->sz, entry->drawSz, (size_t)entry->drawCount * sizeof(*snap->sz));
+            snap->count = entry->drawCount;
+            snap->texture = entry->drawTexture;
+            snap->format = entry->drawFormat;
+            snap->nativeWidth = entry->drawNativeWidth;
+            snap->nativeHeight = entry->drawNativeHeight;
+            snap->offsetX = entry->drawOffsetX;
+            snap->offsetY = entry->drawOffsetY;
+            snap->hiresWidth = entry->drawHiresWidth;
+            snap->hiresHeight = entry->drawHiresHeight;
+            packet = (DR_PSYX_MODERN_MESH*)GsOUT_PACKET_P;
+            setlen(packet, 2);
+            packet->code[0] = 0xB3000000;
+            packet->code[1] = PC_MODERN_EMIT_HANDLE_FLAG | (u32)(snapIdx + 1);
+            addPrim(&ot->org[bucket], packet);
+            GsOUT_PACKET_P = (PACKET*)((unsigned char*)packet + sizeof(*packet));
+            return 1;
+        }
+    }
     packet = (DR_PSYX_MODERN_MESH*)GsOUT_PACKET_P;
     setlen(packet, 2);
     packet->code[0] = 0xB3000000;
@@ -1198,6 +1324,29 @@ int Pc_ModernMesh_PrepareDraw(u32 meshHandle, PcModernDrawBinding* binding)
         return 0;
     if (meshHandle & PC_SKIN_HANDLE_FLAG)
         return Pc_SkinChara_PrepareDraw(meshHandle, binding);
+    if (meshHandle & PC_MODERN_EMIT_HANDLE_FLAG)
+    {
+        u32 idx = (meshHandle & ~PC_MODERN_EMIT_HANDLE_FLAG);
+        if (idx >= 1 && idx <= PC_MODERN_EMIT_RING_MAX)
+        {
+            const PcModernEmitSnapshot* snap = &s_emitRing[idx - 1];
+            if (snap->count < 3 || snap->vertices == NULL || snap->sz == NULL ||
+                Pc_ModernShader_Get((TexFormat)snap->format) == (ShaderID)-1 ||
+                !Pc_ModernVertex_UploadExact(snap->vertices, snap->sz, snap->count))
+                return 0;
+            binding->textureId = snap->texture;
+            binding->texFormat = snap->format;
+            binding->vertexCount = snap->count;
+            binding->nativeWidth = snap->nativeWidth;
+            binding->nativeHeight = snap->nativeHeight;
+            binding->offsetX = snap->offsetX;
+            binding->offsetY = snap->offsetY;
+            binding->hiresWidth = snap->hiresWidth;
+            binding->hiresHeight = snap->hiresHeight;
+            return 1;
+        }
+        return 0;
+    }
     /* Resolve the item from the handle the emitted packet carries, NOT from a
      * single global "active" record. The carousel emits several items per
      * frame; by the time the renderer drains the ordering table the global

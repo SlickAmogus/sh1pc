@@ -477,7 +477,7 @@ void Gfx_MapEffectsUpdate(s32 idx0, s32 idx1, e_PrimitiveType primType, void* pr
             idx0 = 6;
             idx1 = 3;
         }
-        else if (idx0 == 2)
+        else if (idx0 == 2 || idx0 == 13 || idx0 == 4)
         {
             idx0 = 7;
             idx1 = 4;

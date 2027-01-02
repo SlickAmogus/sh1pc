@@ -383,7 +383,17 @@ void Map_WorldObjectsUpdate(void) // 0x800D2E54
         if (D_800D8734 != 1)
         {
             Gfx_MapInitMapEffectsUpdate(7, 4);
+#ifdef SH_PC_PORT
+            {
+                extern s32 g_PcNightOverride;
+                if (!g_PcNightOverride)
+                {
+                    Game_TurnFlashlightOff();
+                }
+            }
+#else
             Game_TurnFlashlightOff();
+#endif
             D_800D8734 = 1;
         }
     }
@@ -394,7 +404,17 @@ void Map_WorldObjectsUpdate(void) // 0x800D2E54
         if (D_800D8734 != 2)
         {
             Gfx_MapInitMapEffectsUpdate(13, 13);
+#ifdef SH_PC_PORT
+            {
+                extern s32 g_PcNightOverride;
+                if (!g_PcNightOverride)
+                {
+                    Game_TurnFlashlightOff();
+                }
+            }
+#else
             Game_TurnFlashlightOff();
+#endif
             D_800D8734 = 2;
         }
     }

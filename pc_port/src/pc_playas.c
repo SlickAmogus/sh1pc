@@ -933,6 +933,13 @@ void Pc_PlayAs_OnPlayerModelLoaded(void)
     Lm_TransparentPrimSet(g_WorldGfxWork.harryModel.lmHdr, false);
 }
 
+static int s_PlayAsQuiet = 0;
+
+void Pc_PlayAs_SetQuiet(int quiet)
+{
+    s_PlayAsQuiet = quiet ? 1 : 0;
+}
+
 int Pc_PlayAs_SetByIndex(int idx, int save)
 {
     int booted;
@@ -1006,7 +1013,10 @@ int Pc_PlayAs_SetByIndex(int idx, int save)
                 Fs_QueueUpdate();
             }
 
-            SH_DBG_ECHO("[PLAYAS] playing as %s", s_playable[idx].label);
+            if (!s_PlayAsQuiet)
+            {
+                SH_DBG_ECHO("[PLAYAS] playing as %s", s_playable[idx].label);
+            }
         }
     }
 
@@ -1065,6 +1075,38 @@ int Pc_PlayAs_Cycle(int step)
  * and stay on the same character, or fall back to Harry if it went away. */
 /* The props and variant faces Play As hides on a stock body, for drawing that
  * body elsewhere (Character Select's preview). NULL when none. */
+void Pc_PlayAs_SetPartVisible(const char* partName, int visible)
+{
+    s_CharaModel* model = &g_WorldGfxWork.registeredCharaModels[Chara_Harry][0];
+    s_Skeleton*   skel  = &model->skeleton;
+    int           i;
+
+    if (!model->isLoaded || model->lmHdr == NULL || partName == NULL)
+    {
+        return;
+    }
+
+    for (i = 0; i < model->lmHdr->modelCount && i < 56; i++)
+    {
+        s_LinkedBone* bone = &skel->bones_8[i];
+        if (bone->bone.modelInfo.modelHdr == NULL)
+        {
+            continue;
+        }
+        if (PlayAs_PartNameIs(bone->bone.modelInfo.modelHdr->name.str, partName))
+        {
+            if (visible)
+            {
+                bone->bone.modelInfo.field_0 &= ~(1 << 31);
+            }
+            else
+            {
+                bone->bone.modelInfo.field_0 |= 1 << 31;
+            }
+        }
+    }
+}
+
 const char* const* Pc_PlayAs_HiddenPartsFor(int charaId)
 {
     int i;
