@@ -161,9 +161,9 @@ extern s32 sharedData_800E2378_0_s01;
 extern s32 sharedData_800E237C_0_s01;
 
 void Cybil_Update(s_SubCharacter* cybil, s_AnmHeader* anmHdr, GsCOORDINATE2* boneCoords);
-void Ai_Cybil_AnimUpdate(s_SubCharacter* cybil, s_AnmHeader* anmHdr, GsCOORDINATE2* boneCoords);
-void Ai_Cybil_MovementUpdate(s_SubCharacter* cybil, GsCOORDINATE2* boneCoords);
-void Ai_Cybil_AnimStateUpdate(s_SubCharacter* cybil, GsCOORDINATE2* boneCoords);
-void Ai_Cybil_Init(s_SubCharacter* cybil);
+#define Cybil_AnimUpdate Ai_Cybil_AnimUpdate
+#define Cybil_MovementUpdate Ai_Cybil_MovementUpdate
+#define Cybil_AnimStateUpdate Ai_Cybil_AnimStateUpdate
+#define Cybil_Init Ai_Cybil_Init
 
 #endif
