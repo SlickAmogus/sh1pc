@@ -254,6 +254,12 @@ void func_800D0D6C(MATRIX* out, SVECTOR* pos, q19_12 rotY) // 0x800D0D6C
     out->t[0] = Q12_TO_Q8(ptr->x_0) + pos->vx;
     out->t[1] = Q12_TO_Q8(Q12(0.0f));
     out->t[2] = Q12_TO_Q8(ptr->z_4) + pos->vz;
+#ifdef SH_PC_PORT
+    {
+        const double exactT[3] = { (double)ptr->x_0 / 16.0 + (double)pos->vx, 0.0, (double)ptr->z_4 / 16.0 + (double)pos->vz };
+        PGXP_MatrixRegisterTranslation(out, exactT);
+    }
+#endif
 }
 
 void func_800D0DE4(SVECTOR* out, VECTOR* in, q19_12 headingAngle, q19_12 dist) // 0x800D0DE4

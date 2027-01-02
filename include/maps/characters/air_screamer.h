@@ -199,7 +199,7 @@ void sharedFunc_800D2B4C_0_s01(s_SubCharacter* airScreamer);
  *
  * @param airScreamer Air Screamer or Night Flutter character to warp.
  */
-void AirScreamer_GroundWarp(s_SubCharacter* airScreamer);
+void Ai_AirScreamer_GroundWarp(s_SubCharacter* airScreamer);
 
 void sharedFunc_800D2BE4_0_s01(s_SubCharacter* airScreamer);
 
@@ -224,7 +224,7 @@ bool sharedFunc_800D31D0_0_s01(s_SubCharacter* airScreamer, const VECTOR3* pos, 
 
 bool AirScreamer_ControlUpdate(s_SubCharacter* airScreamer);
 
-void AirScreamer_Control_0(s_SubCharacter* airScreamer);
+void Ai_AirScreamer_Control_0(s_SubCharacter* airScreamer);
 
 void AirScreamer_Control_1(s_SubCharacter* airScreamer);
 

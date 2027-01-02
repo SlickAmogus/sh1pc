@@ -465,6 +465,7 @@ void Pc_DarkHarry_Draw(void)
     s_bones->coord.t[0] = Q12_TO_Q8(s_pos.vx);
     s_bones->coord.t[1] = Q12_TO_Q8(s_pos.vy);
     s_bones->coord.t[2] = Q12_TO_Q8(s_pos.vz);
+    PGXP_MatrixRegisterTranslationQ12(&s_bones->coord, s_pos.vx, s_pos.vy, s_pos.vz);
     s_bones->flg        = 0;
 
     /* See-through, for this draw only. */

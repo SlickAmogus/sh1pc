@@ -1067,6 +1067,9 @@ bool Particle_Update(s_Particle* partHead)
     g_SysWork.coord_22A8.coord.t[1] = Q8(0.0f);
     g_SysWork.coord_22A8.coord.t[0] = Q12_TO_Q8(g_Particle_Position.vx);
     g_SysWork.coord_22A8.coord.t[2] = Q12_TO_Q8(g_Particle_Position.vz);
+#ifdef SH_PC_PORT
+    PGXP_MatrixRegisterTranslationQ12(&g_SysWork.coord_22A8.coord, g_Particle_Position.vx, Q12(0.0f), g_Particle_Position.vz);
+#endif
 
     g_SysWork.coord_22A8.flg = false;
     Vw_CoordToWorldAndViewMatrices(&g_SysWork.coord_22A8, &worldMat, &viewMat);
@@ -4445,6 +4448,12 @@ void Particle_HyperBlasterBeamDraw(VECTOR3* vec0, q3_12* rotX, q3_12* rotY)
     g_SysWork.coord_22F8.coord.t[0] = Q12_TO_Q8(g_SysWork.playerWork.player.position.vx);
     g_SysWork.coord_22F8.coord.t[1] = Q12_TO_Q8(g_SysWork.playerWork.player.position.vy);
     g_SysWork.coord_22F8.coord.t[2] = Q12_TO_Q8(g_SysWork.playerWork.player.position.vz);
+#ifdef SH_PC_PORT
+    PGXP_MatrixRegisterTranslationQ12(&g_SysWork.coord_22F8.coord,
+                                      g_SysWork.playerWork.player.position.vx,
+                                      g_SysWork.playerWork.player.position.vy,
+                                      g_SysWork.playerWork.player.position.vz);
+#endif
 
     Vw_CoordToWorldAndViewMatrices(&g_SysWork.coord_22F8, &worldMat, &viewMat);
 
@@ -4674,6 +4683,12 @@ void Particle_BeamDraw(const VECTOR3* from, const VECTOR3* to)
     g_SysWork.coord_22F8.coord.t[0] = Q12_TO_Q8(g_SysWork.playerWork.player.position.vx);
     g_SysWork.coord_22F8.coord.t[1] = Q12_TO_Q8(g_SysWork.playerWork.player.position.vy);
     g_SysWork.coord_22F8.coord.t[2] = Q12_TO_Q8(g_SysWork.playerWork.player.position.vz);
+#ifdef SH_PC_PORT
+    PGXP_MatrixRegisterTranslationQ12(&g_SysWork.coord_22F8.coord,
+                                      g_SysWork.playerWork.player.position.vx,
+                                      g_SysWork.playerWork.player.position.vy,
+                                      g_SysWork.playerWork.player.position.vz);
+#endif
 
     Vw_CoordToWorldAndViewMatrices(&g_SysWork.coord_22F8, &worldMat, &viewMat);
     gte_SetRotMatrix(&viewMat);

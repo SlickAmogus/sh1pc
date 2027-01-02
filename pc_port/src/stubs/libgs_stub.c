@@ -1373,9 +1373,20 @@ void GsDefDispBuff2(unsigned short x0, unsigned short y0, unsigned short x1, uns
 MATRIX* TransposeMatrix(MATRIX *m0, MATRIX *m1)
 {
     MATRIX t = *m0;
+    double exact[9];
+    int    haveExact = PGXP_MatrixLookup(m0, exact);
     m1->m[0][0] = t.m[0][0]; m1->m[0][1] = t.m[1][0]; m1->m[0][2] = t.m[2][0];
     m1->m[1][0] = t.m[0][1]; m1->m[1][1] = t.m[1][1]; m1->m[1][2] = t.m[2][1];
     m1->m[2][0] = t.m[0][2]; m1->m[2][1] = t.m[1][2]; m1->m[2][2] = t.m[2][2];
+    if (haveExact)
+    {
+        double transposed[9] = {
+            exact[0], exact[3], exact[6],
+            exact[1], exact[4], exact[7],
+            exact[2], exact[5], exact[8]
+        };
+        PGXP_MatrixRegister(m1, transposed);
+    }
     return m1;
 }
 

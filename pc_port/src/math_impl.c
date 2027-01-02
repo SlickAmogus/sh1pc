@@ -169,6 +169,73 @@ static void RotHelperGte(s32 z, s32 x, s32 y, s32 t[9])
     t[8] = sx;
 }
 
+/* The same three helpers without the table and the shifts: what each element
+ * would be if the angle's sine and cosine were not rounded to 1/4096. PGXP
+ * keeps this beside the matrix (PGXP_MatrixRegister) and projects with it, so
+ * a camera or model turning by one angle step no longer shifts far geometry by
+ * the rounding of nine separate elements. The matrix the game reads is
+ * untouched. */
+extern int  g_PsxUsePgxp;
+extern void PGXP_MatrixRegister(const MATRIX* m, const double exact[9]);
+extern int  PGXP_MatrixLookup(const MATRIX* m, double exact[9]);
+
+static double RotRad(s32 angle)
+{
+    return (double)angle * (2.0 * M_PI / 4096.0);
+}
+
+static void RotExactA(s32 z, s32 x, s32 y, double t[5])
+{
+    double sx = sin(RotRad(x));
+    double a  = sin(RotRad(z + y)) * (sx + 1.0);
+    double b  = cos(RotRad(z + y)) * (sx + 1.0);
+    double c  = -cos(RotRad(z - y)) * (sx - 1.0);
+    double d  = sin(RotRad(z - y)) * (sx - 1.0);
+
+    t[0] = sx;
+    t[1] = (a + d) * 0.5;
+    t[2] = (c + b) * 0.5;
+    t[3] = (c - b) * 0.5;
+    t[4] = (a - d) * 0.5;
+}
+
+static void RotExactB(s32 z, s32 x, s32 y, double t[4])
+{
+    double cx = cos(RotRad(x));
+
+    t[0] = cos(RotRad(y)) * cx;
+    t[1] = -sin(RotRad(y)) * cx;
+    t[2] = -sin(RotRad(z)) * cx;
+    t[3] = cos(RotRad(z)) * cx;
+}
+
+static void RotExactGte(s32 z, s32 x, s32 y, double t[9])
+{
+    double sx  = sin(RotRad(x));
+    double cx  = cos(RotRad(x));
+    double a0  = sin(RotRad(z + y)) * (sx + 1.0);
+    double sm  = sin(RotRad(z - y));
+    double cm  = cos(RotRad(z - y));
+    double cp  = cos(RotRad(z + y));
+    double ir1 = -sm + sm * sx;
+    double ir2 = cm - cm * sx;
+    double ir3 = cp + cp * sx;
+
+    t[0] = (a0 + ir1) * 0.5;
+    t[3] = (a0 - ir1) * 0.5;
+    t[1] = (ir2 + ir3) * 0.5;
+    t[2] = (ir2 - ir3) * 0.5;
+    t[4] = cx * cos(RotRad(y));
+    t[5] = -sin(RotRad(y)) * cx;
+    t[6] = -sin(RotRad(z)) * cx;
+    t[7] = cos(RotRad(z)) * cx;
+    t[8] = sx;
+}
+
+/* Element [r][c] of the exact copy, so each builder below lists the same
+ * elements in the same order as the integer assignments above it. */
+#define EX(r, c) ex[(r) * 3 + (c)]
+
 void Math_RotMatrixZxy(SVECTOR* rot, MATRIX* mat)
 {
     s32 a[5], b[4];
@@ -184,6 +251,24 @@ void Math_RotMatrixZxy(SVECTOR* rot, MATRIX* mat)
     mat->m[2][0] = (s16)b[1];
     mat->m[0][1] = (s16)b[2];
     mat->m[1][1] = (s16)b[3];
+
+    if (g_PsxUsePgxp)
+    {
+        double ea[5], eb[4], ex[9];
+
+        RotExactA(rot->vz, rot->vx, rot->vy, ea);
+        EX(2, 1) = ea[0];
+        EX(0, 2) = ea[1];
+        EX(0, 0) = ea[2];
+        EX(1, 2) = ea[3];
+        EX(1, 0) = ea[4];
+        RotExactB(rot->vz, rot->vx, rot->vy, eb);
+        EX(2, 2) = eb[0];
+        EX(2, 0) = eb[1];
+        EX(0, 1) = eb[2];
+        EX(1, 1) = eb[3];
+        PGXP_MatrixRegister(mat, ex);
+    }
 }
 
 void Math_RotMatrixZxyNeg(SVECTOR* rot, MATRIX* mat)
@@ -201,6 +286,24 @@ void Math_RotMatrixZxyNeg(SVECTOR* rot, MATRIX* mat)
     mat->m[0][2] = (s16)b[1];
     mat->m[1][0] = (s16)b[2];
     mat->m[1][1] = (s16)b[3];
+
+    if (g_PsxUsePgxp)
+    {
+        double ea[5], eb[4], ex[9];
+
+        RotExactA(-rot->vz, -rot->vx, -rot->vy, ea);
+        EX(1, 2) = ea[0];
+        EX(2, 0) = ea[1];
+        EX(0, 0) = ea[2];
+        EX(2, 1) = ea[3];
+        EX(0, 1) = ea[4];
+        RotExactB(-rot->vz, -rot->vx, -rot->vy, eb);
+        EX(2, 2) = eb[0];
+        EX(0, 2) = eb[1];
+        EX(1, 0) = eb[2];
+        EX(1, 1) = eb[3];
+        PGXP_MatrixRegister(mat, ex);
+    }
 }
 
 void Math_RotMatrixZxyNegGte(SVECTOR* rot, MATRIX* mat)
@@ -217,6 +320,23 @@ void Math_RotMatrixZxyNegGte(SVECTOR* rot, MATRIX* mat)
     mat->m[1][0] = (s16)t[6];
     mat->m[1][1] = (s16)t[7];
     mat->m[1][2] = (s16)t[8];
+
+    if (g_PsxUsePgxp)
+    {
+        double et[9], ex[9];
+
+        RotExactGte(-rot->vz, -rot->vx, -rot->vy, et);
+        EX(2, 0) = et[0];
+        EX(0, 0) = et[1];
+        EX(2, 1) = et[2];
+        EX(0, 1) = et[3];
+        EX(2, 2) = et[4];
+        EX(0, 2) = et[5];
+        EX(1, 0) = et[6];
+        EX(1, 1) = et[7];
+        EX(1, 2) = et[8];
+        PGXP_MatrixRegister(mat, ex);
+    }
 }
 
 void Math_RotMatrixXyz(SVECTOR* rot, MATRIX* mat)
@@ -234,6 +354,24 @@ void Math_RotMatrixXyz(SVECTOR* rot, MATRIX* mat)
     mat->m[0][1] = (s16)b[1];
     mat->m[1][2] = (s16)b[2];
     mat->m[2][2] = (s16)b[3];
+
+    if (g_PsxUsePgxp)
+    {
+        double ea[5], eb[4], ex[9];
+
+        RotExactA(rot->vx, rot->vy, rot->vz, ea);
+        EX(0, 2) = ea[0];
+        EX(1, 0) = ea[1];
+        EX(1, 1) = ea[2];
+        EX(2, 0) = ea[3];
+        EX(2, 1) = ea[4];
+        RotExactB(rot->vx, rot->vy, rot->vz, eb);
+        EX(0, 0) = eb[0];
+        EX(0, 1) = eb[1];
+        EX(1, 2) = eb[2];
+        EX(2, 2) = eb[3];
+        PGXP_MatrixRegister(mat, ex);
+    }
 }
 
 void Math_RotMatrixXyxGte(SVECTOR* rot, MATRIX* mat)
@@ -250,6 +388,23 @@ void Math_RotMatrixXyxGte(SVECTOR* rot, MATRIX* mat)
     mat->m[1][2] = (s16)t[6];
     mat->m[2][2] = (s16)t[7];
     mat->m[0][2] = (s16)t[8];
+
+    if (g_PsxUsePgxp)
+    {
+        double et[9], ex[9];
+
+        RotExactGte(rot->vx, rot->vy, rot->vz, et);
+        EX(1, 0) = et[0];
+        EX(1, 1) = et[1];
+        EX(2, 0) = et[2];
+        EX(2, 1) = et[3];
+        EX(0, 0) = et[4];
+        EX(0, 1) = et[5];
+        EX(1, 2) = et[6];
+        EX(2, 2) = et[7];
+        EX(0, 2) = et[8];
+        PGXP_MatrixRegister(mat, ex);
+    }
 }
 
 MATRIX* Math_RotMatrixZ(s32 angle, MATRIX* mat)
@@ -258,6 +413,8 @@ MATRIX* Math_RotMatrixZ(s32 angle, MATRIX* mat)
     s32 c = Math_Cos(angle);
     s32 k;
     s32 r0[3], r1[3];
+    double ex[9];
+    int    haveExact = g_PsxUsePgxp && PGXP_MatrixLookup(mat, ex);
 
     for (k = 0; k < 3; k++)
     {
@@ -268,6 +425,22 @@ MATRIX* Math_RotMatrixZ(s32 angle, MATRIX* mat)
     {
         mat->m[0][k] = (s16)(RotMul12(c, r0[k]) - RotMul12(s, r1[k]));
         mat->m[1][k] = (s16)(RotMul12(s, r0[k]) + RotMul12(c, r1[k]));
+    }
+
+    if (haveExact)
+    {
+        double es = sin(RotRad(angle));
+        double ec = cos(RotRad(angle));
+
+        for (k = 0; k < 3; k++)
+        {
+            double e0 = EX(0, k);
+            double e1 = EX(1, k);
+
+            EX(0, k) = ec * e0 - es * e1;
+            EX(1, k) = es * e0 + ec * e1;
+        }
+        PGXP_MatrixRegister(mat, ex);
     }
     return mat;
 }

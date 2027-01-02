@@ -297,6 +297,10 @@ s32 g_Player_WallRayHitDist, g_Player_WallRayAngleDelta, g_Player_WallRayGroundH
  * normal walk is unreachable (light push = slow walk, more = sprint). */
 static int s_pcShimMoving;
 
+/* Player_Controller found a weapon that is aimed standing still (rifle,
+ * hammer, rock drill, katana) and dropped the move input. */
+static int s_pcAimMoveLocked;
+
 /* Harry's facing on the previous frame, for the PC turn-speed estimate at the
  * end of Player_LogicUpdate. Forgotten on every map entry: the first frame in
  * a new place must not read the last place's facing as a turn. */
@@ -1923,6 +1927,333 @@ static int Pc_2dScreenUpYaw(const VECTOR3* pos, q3_12* yawOut)
     *yawOut = Q12_ANGLE_NORM_U(ratan2((s32)(a / len * 4096.0f), (s32)(b / len * 4096.0f)) + Q12_ANGLE(360.0f));
     return 1;
 }
+
+/* The 2D direction for this frame: reads the move input against the picture
+ * and, with `turn`, eases Harry round to face it. Returns whether a direction
+ * is pushed; *moveYawOut is then its world yaw. One copy for the shim and for
+ * the native aim states, so a direction held while the weapon goes up or down
+ * stays the same line in the world. */
+static int Pc_2dSteer(s_SubCharacter* player, int turn, q3_12* moveYawOut)
+{
+    s32  held  = g_Controller0->heldBtnFlags;
+    int  fwd   = (g_sdlKeyboardState[SDL_SCANCODE_W] != 0) || (held & (ControllerFlag_LStickUp    | ControllerFlag_DpadUp));
+    int  back  = (g_sdlKeyboardState[SDL_SCANCODE_S] != 0) || (held & (ControllerFlag_LStickDown  | ControllerFlag_DpadDown));
+    int  left  = (g_sdlKeyboardState[SDL_SCANCODE_A] != 0) || (held & (ControllerFlag_LStickLeft  | ControllerFlag_DpadLeft));
+    int  right = (g_sdlKeyboardState[SDL_SCANCODE_D] != 0) || (held & (ControllerFlag_LStickRight | ControllerFlag_DpadRight));
+    int  inX   = (right ? 1 : 0) - (left ? 1 : 0);
+    int  inZ   = (fwd   ? 1 : 0) - (back ? 1 : 0);
+    int  anyInput = (inX != 0) || (inZ != 0);
+    /* Full-360 analog: past a small deadzone the left stick drives a
+     * continuous direction (keyboard/D-pad stay inherently 8-way,
+     * authentic to the PS2 d-pad).
+     * forward = -leftY, right = +leftX (joy.c ControllerData_AnalogToDigital).
+     * Deadzone radius 24 of the 128-unit stick (~19%): this scheme steers
+     * purely by ABSOLUTE stick angle, so a fat gate (the old 40, ~31%)
+     * eats exactly the fine angle-cutting it depends on. */
+    s32  a2dX   = (s32)g_Controller0->analogController.leftX - 128;
+    s32  a2dY   = (s32)g_Controller0->analogController.leftY - 128;
+    int  a2dUse = (a2dX * a2dX + a2dY * a2dY) >= (24 * 24);
+    s32  inXv   = a2dUse ?  a2dX : inX;
+    s32  inZv   = a2dUse ? -a2dY : inZ;
+    q3_12 move2dYaw   = 0;
+    if (a2dUse) anyInput = 1;
+
+    /* Camera "into the screen" yaw (world Q12 angle). Orbit cam =
+     * g_TpsCamYaw directly; fixed classic cam = the camera's OWN world
+     * look yaw, vwGetViewAngle() -> worldang.vy.
+     *
+     * NOT the camera->Harry bearing this used to compute. The bearing is
+     * not the screen axis: travelling along a bearing-derived basis makes
+     * Harry's velocity permanently perpendicular to the camera->Harry
+     * radius, so dR/dt is identically 0 and dtheta/dt = v/R — a closed
+     * orbit centred on the camera (~8.4 s per lap at R=4). That, not lag,
+     * was the "runs in circles" report, and it also made shot changes
+     * nearly undetectable, because SH1 changes shots mostly by changing
+     * the look ANGLE with little camera translation.
+     *
+     * worldang.vy is the yaw whose (sin, cos) is the camera FORWARD axis
+     * — same sense as the old bearing, so no 180 offset. Proofs:
+     * Vw_SetLookAtMatrix stores ratan2(target-cam) and vwMatrixToAngleYXZ
+     * reads it back out of column 2; vwAngleToVector builds (sin,cos) and
+     * vcMakeNormalWatchTgtPos places the FIX_ANG watch target at
+     * cam_pos + 0.25*dir(fix_ang_y); the debug fly-cam steps forward along
+     * +(sin,cos) of cam_ang.vy (vc_util.c:336-337).
+     *
+     * For a fixed-angle shot this is a per-shot WORLD CONSTANT straight
+     * out of the road data, independent of Harry — so a held direction is
+     * a straight world line, and a shot change is directly visible as a
+     * discontinuity in this yaw. */
+    static VECTOR3 s_2dPrevCamPos  = { 0, 0, 0 };
+    static q3_12   s_2dPrevCamYaw  = 0;
+    static int     s_2dHavePrevCam = 0;
+    /* Steering-window lock (see the block below). */
+    static int     s_2dLocked      = 0;
+    static q3_12   s_2dLockHeading = 0;
+    static q3_12   s_2dLockStick   = 0;
+    static q3_12   s_2dTravelYaw   = 0; /* world heading he travelled last frame */
+    static int     s_2dHaveTravel  = 0;
+    static float   s_2dTurnVel     = 0.0f; /* Q12 angle per 30 fps frame */
+    static Uint32  s_2dLastRunMs   = 0;
+    static s8      s_2dPrevMapIdx  = -1;
+    static s8      s_2dPrevRoomIdx = -1;
+    q3_12 camYaw  = g_TpsCamYaw;
+    q3_12 lookYaw = g_TpsCamYaw;
+    int   camSnap = 0; /* the fixed cam changed SHOT this frame (teleport OR yaw jump) */
+
+    /* This stops running in scripted scenes (g_Player_DisableControl
+     * skips Player_LogicUpdate), in menus and through the states that
+     * take control from the player. After such a gap all camera history
+     * is stale — a lock would steer by a camera from before the scene.
+     * Drop everything and re-sample live. Same on a room/map change
+     * (R10): the new room's basis is unrelated to the old one. Short
+     * gaps (a few frames' hitch) keep state. */
+    {
+        Uint32 nowMs   = SDL_GetTicks();
+        s8     mapIdx  = (g_SavegamePtr != NULL) ? g_SavegamePtr->mapIdx     : (s8)-1;
+        s8     roomIdx = (g_SavegamePtr != NULL) ? g_SavegamePtr->mapRoomIdx : (s8)-1;
+        if ((Uint32)(nowMs - s_2dLastRunMs) > 300 ||
+            mapIdx != s_2dPrevMapIdx || roomIdx != s_2dPrevRoomIdx) {
+            s_2dLocked      = 0;
+            s_2dHavePrevCam = 0;
+            s_2dHaveTravel  = 0;
+        }
+        s_2dLastRunMs   = nowMs;
+        s_2dPrevMapIdx  = mapIdx;
+        s_2dPrevRoomIdx = roomIdx;
+    }
+
+    if (!g_DebugThirdPersonCam) {
+        VECTOR3 camPos;
+        SVECTOR camAng; // Q3.12
+        vwGetViewAngle(&camAng);
+        vwGetViewPosition(&camPos);
+        camYaw = Q12_ANGLE_NORM_U(camAng.vy + Q12_ANGLE(360.0f));
+        lookYaw = camYaw;
+
+        /* Shot change, detected from the CAMERA alone: (a) its position
+         * teleporting — the classic hard cut; (b) its own look yaw jumping
+         * faster than any dolly/pan could swing it. Harry's position is
+         * not an input to either test, so his running cannot false-trip
+         * it (the pre-R0 bearing detector could — see d3bc008d2). A pan,
+         * however fast it eases, stays far under 25 deg per 30fps frame
+         * (= 750 deg/s). */
+        if (s_2dHavePrevCam) {
+            s32   cdx   = camPos.vx - s_2dPrevCamPos.vx;
+            s32   cdz   = camPos.vz - s_2dPrevCamPos.vz;
+            q3_12 swing = Math_AngleNormalizeSigned(lookYaw - s_2dPrevCamYaw);
+            if ((s64)cdx * cdx + (s64)cdz * cdz > (s64)Q12(3.0f) * Q12(3.0f) ||
+                ABS(swing) > TIMESTEP_SCALE_30_FPS(g_DeltaTime, Q12_ANGLE(25.0f))) {
+                camSnap = 1;
+            }
+        }
+        s_2dPrevCamPos  = camPos;
+        s_2dPrevCamYaw  = lookYaw;
+        s_2dHavePrevCam = 1;
+        /* The stick maps through where he is on screen; the shot-change
+         * test above stays on the look yaw, which his own running cannot
+         * move. */
+        Pc_2dScreenUpYaw(&player->position, &camYaw);
+    } else {
+        /* Orbit cam: the player drives it, it never changes shot. Drop the
+         * fixed-cam history so toggling back to classic doesn't read the
+         * gap as a snap. */
+        s_2dHavePrevCam = 0;
+        s_2dLocked      = 0;
+    }
+
+    /* Shot-change handling — the SH2(:EE) 2D-control rule, in two clearly
+     * separate halves. Do NOT collapse them back together:
+     *
+     *  PAN  (the normal case): the basis TRACKS LIVE every frame, so
+     *       "forward" is always the current shot's into-screen. Holding
+     *       left/right under a following/panning camera therefore sweeps
+     *       a broad arc — that is correct SH behaviour and is the thing
+     *       both 0d2ae1514 (basis-lock-while-held) and 1c369c3c0
+     *       (heading-lock-on-input-change) destroyed. Both locked on
+     *       INPUT, which cannot tell a pan from a cut. Neither may come
+     *       back.
+     *
+     *  SNAP (the shot actually changed, camSnap): with a direction held,
+     *       LOCK. Harry keeps the world line he is already on instead of
+     *       being re-mapped into a basis that may point back the way he
+     *       came — re-mapping is what walks the player back into the
+     *       trigger they just left and ping-pongs between two shots.
+     *
+     * WHILE LOCKED the stick still steers, +/-45 deg relative to the
+     * stick angle held at lock time, applied to HARRY's heading — the
+     * camera is free to pan without touching him. Pushing outside that
+     * window is the deliberate escape valve back to live tracking, so the
+     * lock can never trap you (this is the mechanism the port was missing
+     * entirely). Neutral input also releases it; the next press re-samples
+     * the current shot. Orbit cam never snaps, so it always tracks. */
+    if (anyInput) {
+        /* Stick angle in the screen frame (0 = into the screen, + = right).
+         * world dir = basis + stick: identical to the old
+         * inZ*forward + inX*right combination, since
+         * inZ*(sin b, cos b) + inX*(cos b, -sin b) = r*(sin(b+s), cos(b+s))
+         * for s = ratan2(inX, inZ). One ratan2 instead of two. */
+        q3_12 stickYaw = ratan2(inXv, inZv);
+        q3_12 targetYaw;
+
+        if (camSnap && s_2dHaveTravel && !s_2dLocked) {
+            s_2dLocked      = 1;
+            s_2dLockHeading = s_2dTravelYaw;
+            s_2dLockStick   = stickYaw;
+            SH_DBG("[2DSNAP] locked heading %d (stick %d, live cam %d)",
+                   (int)s_2dLockHeading, (int)stickYaw, (int)camYaw);
+        }
+        /* Fixed cameras: a direction, once pushed, is a line in the WORLD
+         * until the stick is let go or pushed somewhere else. These cameras
+         * turn to follow Harry, so a direction read off the live picture
+         * every frame bends as he moves: he could not walk a straight line,
+         * and holding left or right ran him round the camera. The picture
+         * is consulted when the player gives a direction, not while he
+         * holds one. The orbit cameras are the player's own and stay live. */
+        else if (g_PcConfig.control2dHold && !g_DebugThirdPersonCam && !s_2dLocked) {
+            s_2dLocked      = 1;
+            s_2dLockHeading = Q12_ANGLE_NORM_U(camYaw + stickYaw + Q12_ANGLE(360.0f));
+            s_2dLockStick   = stickYaw;
+        }
+
+        if (s_2dLocked) {
+            q3_12 delta = Math_AngleNormalizeSigned(stickYaw - s_2dLockStick);
+            /* 30 degrees with a held direction: every step of a D-pad or
+             * keyboard is a new direction and is read off the picture, while
+             * a stick still steers finely along the line it is on. */
+            if (ABS(delta) <= (g_PcConfig.control2dHold ? Q12_ANGLE(30.0f) : Q12_ANGLE(45.0f))) {
+                targetYaw = Q12_ANGLE_NORM_U(s_2dLockHeading + delta + Q12_ANGLE(360.0f));
+            } else {
+                s_2dLocked = 0;
+                targetYaw  = Q12_ANGLE_NORM_U(camYaw + stickYaw + Q12_ANGLE(360.0f));
+                SH_DBG("[2DSNAP] steering window exited (delta %d), tracking live", (int)delta);
+            }
+        } else {
+            targetYaw = Q12_ANGLE_NORM_U(camYaw + stickYaw + Q12_ANGLE(360.0f));
+        }
+
+        move2dYaw      = targetYaw; /* travel this way regardless of facing */
+        s_2dTravelYaw  = targetYaw;
+        s_2dHaveTravel = 1;
+
+        if (!turn) {
+            s_2dTurnVel = 0.0f;
+        } else if (g_PcConfig.control2dTurnSpeed >= 400) {
+            /* 2D Turn Speed's top: face the input direction at once */
+            s_2dTurnVel = 0.0f;
+            player->rotation.vy = Q12_ANGLE_NORM_U(targetYaw + Q12_ANGLE(360.0f));
+        } else {
+            /* COSMETIC ONLY: the mesh eases toward the travel direction.
+             * It must never gate movement — see the g_Player_IsMovingForward
+             * assignment below. A flat 900 deg/s finished a 45 deg diagonal
+             * change in a frame and a half, which read as a snap on a
+             * keyboard (and swung the flashlight with it): each 30 fps frame
+             * now closes a quarter of what is left, so a diagonal settles over
+             * about a third of a second, still capped at 900 deg/s so a
+             * reversal spins rather than drifts. Both scale with
+             * control_2d_turn_speed (400% snaps, above).
+             * control_2d_turn_smoothing then has the turn rate itself
+             * catch up with that over a few frames, so a turn winds up
+             * instead of starting at full rate (the sequels' camera mods
+             * turn this way). The ease-out above is the wind-down. */
+            const float frames  = (float)g_DeltaTime / (float)TIMESTEP_30_FPS;
+            const float speed   = (float)g_PcConfig.control2dTurnSpeed / 100.0f;
+            const float keep    = 1.0f - 0.25f * speed;
+            const float velKeep = 0.9f * (float)g_PcConfig.control2dTurnSmoothing / 100.0f;
+            const float cap     = (float)Q12_ANGLE(30.0f) * speed;
+            q3_12 diff   = Math_AngleNormalizeSigned(targetYaw - player->rotation.vy);
+            float want   = (frames > 0.0f) ? (float)diff * (1.0f - powf(keep, frames)) / frames : 0.0f;
+            q3_12 step;
+            if (want >  cap) want =  cap;
+            if (want < -cap) want = -cap;
+            s_2dTurnVel += (want - s_2dTurnVel) * (1.0f - powf(velKeep, frames));
+            step = (q3_12)(s_2dTurnVel * frames);
+            if (step == 0 && diff != 0 && s_2dTurnVel * (float)diff > 0.0f) step = (diff > 0) - (diff < 0);
+            /* Never past the direction: it stops there. */
+            if ((diff >= 0 && step > diff) || (diff < 0 && step < diff))
+            {
+                step        = diff;
+                s_2dTurnVel = 0.0f;
+            }
+            player->rotation.vy = Q12_ANGLE_NORM_U(player->rotation.vy + step + Q12_ANGLE(360.0f));
+        }
+    } else {
+        s_2dLocked     = 0;
+        s_2dHaveTravel = 0;
+        s_2dTurnVel    = 0.0f;
+    }
+
+    *moveYawOut = move2dYaw;
+    return anyInput;
+}
+
+/* 2D control while aiming under the classic camera. The native machine keeps
+ * the aim states and gets the pushed screen direction as its own input: Harry
+ * turns to face it and walks forward. Where he cannot turn (a target is locked
+ * and the game faces him at it, or he is mid swing, reload or quick turn) the
+ * push counts as forward or backward by how it lies against his facing, and a
+ * sideways push does nothing. */
+static void Pc_2dAimInput(s_SubCharacter* player)
+{
+    const s32 lower   = g_SysWork.playerWork.extra.lowerBodyState;
+    const int locked  = g_SysWork.targetNpcIdx != NO_VALUE ||
+                        g_SysWork.playerWork.extra.state == PlayerState_Combat;
+    const int canTurn = !locked &&
+                        (lower == PlayerLowerBodyState_Aim ||
+                         lower == PlayerLowerBodyState_AimWalkForward ||
+                         lower == PlayerLowerBodyState_AimWalkBackward ||
+                         lower == PlayerLowerBodyState_AimSidestepRight ||
+                         lower == PlayerLowerBodyState_AimSidestepLeft);
+    const s32 stickX  = g_Controller0->sticks_20.sticks_0.leftX;
+    const s32 stickY  = g_Controller0->sticks_20.sticks_0.leftY;
+    q3_12     moveYaw = 0;
+    int       fwd     = 0;
+    int       back    = 0;
+
+    if (Pc_2dSteer(player, canTurn, &moveYaw))
+    {
+        /* A and D are 2D directions and, by default, the sidestep keys. */
+        g_Player_IsSteppingLeftHold  = 0;
+        g_Player_IsSteppingRightHold = 0;
+
+        if (canTurn)
+        {
+            fwd = 1;
+        }
+        else
+        {
+            const s32 off = ABS(Math_AngleNormalizeSigned(moveYaw - player->rotation.vy));
+
+            fwd  = off <= Q12_ANGLE(67.5f);
+            back = off >= Q12_ANGLE(112.5f);
+        }
+    }
+
+    if (s_pcAimMoveLocked)
+    {
+        fwd  = 0;
+        back = 0;
+    }
+
+    /* Standing again after a walk: the aim stance would coast to a halt. */
+    if (!fwd && !back && lower == PlayerLowerBodyState_Aim)
+    {
+        playerProps.moveSpeed = Q12(0.0f);
+    }
+
+    s_pcShimMoving = 1;
+    /* The walk states take their speed from the stick only when it is pushed
+     * up or down, and otherwise from this, which they leave at whatever the
+     * last such push was. */
+    D_800AF216 = ((fwd || back) &&
+                  (stickX * stickX + stickY * stickY) >= (PC_STICK_SHIM_DEADZONE * PC_STICK_SHIM_DEADZONE))
+                     ? Pc_StickMoveDeflection()
+                     : 0;
+
+    g_Player_IsMovingForward  = (g_Player_IsMovingForward & 0x2) | fwd;
+    g_Player_IsMovingBackward = back;
+    g_Player_IsTurningLeft    = 0;
+    g_Player_IsTurningRight   = 0;
+}
 #endif
 
 void Player_LogicUpdate(s_SubCharacter* player, s_PlayerExtra* extra, GsCOORDINATE2* coords) // 0x80071CE8
@@ -2090,8 +2421,8 @@ void Player_LogicUpdate(s_SubCharacter* player, s_PlayerExtra* extra, GsCOORDINA
                 s_pcShimMoving = 0;
                 /* 2D screen-relative control (classic camera, not aiming) takes the
                  * shim path below so it can drive Harry from the camera basis. While
-                 * aiming, or with 2D off, the native lower-body machine runs (vanilla
-                 * tank movement + aim). */
+                 * aiming the native lower-body machine runs, because it owns the aim
+                 * states, and Pc_2dAimInput hands it the 2D direction as its input. */
                 /* Quick Turn (bound button): enter the native animated 180 state
                  * before the lower-body machine runs. Only from grounded locomotion
                  * / idle / aim-locomotion (never mid quick-turn, jump-back, stumble,
@@ -2122,6 +2453,17 @@ void Player_LogicUpdate(s_SubCharacter* player, s_PlayerExtra* extra, GsCOORDINA
                     }
                 }
 
+                /* Not the rock drill: it reads up and down as the height of the
+                 * attack, not as directions. */
+                if (g_PcConfig.control2d && g_SysWork.playerCombat.isAiming &&
+                    !g_Player_IsInWalkToRunTransition &&
+                    !(g_SysWork.sysFlags & SysFlag_DemoActive) &&
+                    !(g_SysWork.playerCombat.weaponAttack < WEAPON_ATTACK(EquippedWeaponId_Handgun, AttackInputType_Tap) &&
+                      WEAPON_ATTACK_ID_GET(g_SysWork.playerCombat.weaponAttack) == EquippedWeaponId_RockDrill))
+                {
+                    Pc_2dAimInput(player);
+                }
+
                 Player_LowerBodyUpdate(player, extra);
 
                 if (playerExtra.state < (u32)PlayerState_Idle)
@@ -2149,8 +2491,9 @@ void Player_LogicUpdate(s_SubCharacter* player, s_PlayerExtra* extra, GsCOORDINA
 
                 /* 2D screen-relative control: input maps to camera-relative
                  * directions and Harry turns to face the move direction. Active
-                 * for any non-FPS camera style when enabled, EXCEPT while aiming
-                 * (aiming keeps the classic/TPS behaviour). */
+                 * for any non-FPS camera style when enabled, EXCEPT while aiming:
+                 * the classic camera steers the native aim states instead
+                 * (Pc_2dAimInput), and the orbit cameras keep their free aim. */
                 /* A demo replays recorded input against the authored movement
                  * machine. 2D control retargets that input to the camera basis,
                  * so leaving it on makes the playback drift apart. */
@@ -2168,252 +2511,10 @@ void Player_LogicUpdate(s_SubCharacter* player, s_PlayerExtra* extra, GsCOORDINA
                      * along the resulting world direction immediately, and slew the mesh
                      * to face it. Works under the fixed classic camera (the authentic SH
                      * "2D control type") and under the TPS/OTS orbit camera (twin-stick). */
-                    s32  held  = g_Controller0->heldBtnFlags;
-                    int  fwd   = (g_sdlKeyboardState[SDL_SCANCODE_W] != 0) || (held & (ControllerFlag_LStickUp    | ControllerFlag_DpadUp));
-                    int  back  = (g_sdlKeyboardState[SDL_SCANCODE_S] != 0) || (held & (ControllerFlag_LStickDown  | ControllerFlag_DpadDown));
-                    int  left  = (g_sdlKeyboardState[SDL_SCANCODE_A] != 0) || (held & (ControllerFlag_LStickLeft  | ControllerFlag_DpadLeft));
-                    int  right = (g_sdlKeyboardState[SDL_SCANCODE_D] != 0) || (held & (ControllerFlag_LStickRight | ControllerFlag_DpadRight));
-                    int  inX   = (right ? 1 : 0) - (left ? 1 : 0);
-                    int  inZ   = (fwd   ? 1 : 0) - (back ? 1 : 0);
-                    int  anyInput = (inX != 0) || (inZ != 0);
-                    /* Full-360 analog: past a small deadzone the left stick drives a
-                     * continuous direction (keyboard/D-pad stay inherently 8-way,
-                     * authentic to the PS2 d-pad).
-                     * forward = -leftY, right = +leftX (joy.c ControllerData_AnalogToDigital).
-                     * Deadzone radius 24 of the 128-unit stick (~19%): this scheme steers
-                     * purely by ABSOLUTE stick angle, so a fat gate (the old 40, ~31%)
-                     * eats exactly the fine angle-cutting it depends on. */
-                    s32  a2dX   = (s32)g_Controller0->analogController.leftX - 128;
-                    s32  a2dY   = (s32)g_Controller0->analogController.leftY - 128;
-                    int  a2dUse = (a2dX * a2dX + a2dY * a2dY) >= (24 * 24);
-                    s32  inXv   = a2dUse ?  a2dX : inX;
-                    s32  inZv   = a2dUse ? -a2dY : inZ;
-                    q3_12 move2dYaw   = 0;  /* WORLD heading Harry should TRAVEL along (stick relative to camera) */
-                    int   have2dMove  = 0;
-                    if (a2dUse) anyInput = 1;
-
-                    /* Camera "into the screen" yaw (world Q12 angle). Orbit cam =
-                     * g_TpsCamYaw directly; fixed classic cam = the camera's OWN world
-                     * look yaw, vwGetViewAngle() -> worldang.vy.
-                     *
-                     * NOT the camera->Harry bearing this used to compute. The bearing is
-                     * not the screen axis: travelling along a bearing-derived basis makes
-                     * Harry's velocity permanently perpendicular to the camera->Harry
-                     * radius, so dR/dt is identically 0 and dtheta/dt = v/R — a closed
-                     * orbit centred on the camera (~8.4 s per lap at R=4). That, not lag,
-                     * was the "runs in circles" report, and it also made shot changes
-                     * nearly undetectable, because SH1 changes shots mostly by changing
-                     * the look ANGLE with little camera translation.
-                     *
-                     * worldang.vy is the yaw whose (sin, cos) is the camera FORWARD axis
-                     * — same sense as the old bearing, so no 180 offset. Proofs:
-                     * Vw_SetLookAtMatrix stores ratan2(target-cam) and vwMatrixToAngleYXZ
-                     * reads it back out of column 2; vwAngleToVector builds (sin,cos) and
-                     * vcMakeNormalWatchTgtPos places the FIX_ANG watch target at
-                     * cam_pos + 0.25*dir(fix_ang_y); the debug fly-cam steps forward along
-                     * +(sin,cos) of cam_ang.vy (vc_util.c:336-337).
-                     *
-                     * For a fixed-angle shot this is a per-shot WORLD CONSTANT straight
-                     * out of the road data, independent of Harry — so a held direction is
-                     * a straight world line, and a shot change is directly visible as a
-                     * discontinuity in this yaw. */
-                    static VECTOR3 s_2dPrevCamPos  = { 0, 0, 0 };
-                    static q3_12   s_2dPrevCamYaw  = 0;
-                    static int     s_2dHavePrevCam = 0;
-                    /* Steering-window lock (see the block below). */
-                    static int     s_2dLocked      = 0;
-                    static q3_12   s_2dLockHeading = 0;
-                    static q3_12   s_2dLockStick   = 0;
-                    static q3_12   s_2dTravelYaw   = 0; /* world heading he travelled last frame */
-                    static int     s_2dHaveTravel  = 0;
-                    static float   s_2dTurnVel     = 0.0f; /* Q12 angle per 30 fps frame */
-                    static Uint32  s_2dLastRunMs   = 0;
-                    static s8      s_2dPrevMapIdx  = -1;
-                    static s8      s_2dPrevRoomIdx = -1;
-                    q3_12 camYaw  = g_TpsCamYaw;
-                    q3_12 lookYaw = g_TpsCamYaw;
-                    int   camSnap = 0; /* the fixed cam changed SHOT this frame (teleport OR yaw jump) */
-
-                    /* This path stops running while aiming, in scripted scenes
-                     * (g_Player_DisableControl skips Player_LogicUpdate) and in menus.
-                     * After such a gap all camera history is stale — a lock would steer
-                     * by a camera from before the scene. Drop everything and re-sample
-                     * live. Same on a room/map change (R10): the new room's basis is
-                     * unrelated to the old one. Short gaps (a few frames' hitch) keep
-                     * state, so a shot change spanning a brief aim tap still locks. */
-                    {
-                        Uint32 nowMs   = SDL_GetTicks();
-                        s8     mapIdx  = (g_SavegamePtr != NULL) ? g_SavegamePtr->mapIdx     : (s8)-1;
-                        s8     roomIdx = (g_SavegamePtr != NULL) ? g_SavegamePtr->mapRoomIdx : (s8)-1;
-                        if ((Uint32)(nowMs - s_2dLastRunMs) > 300 ||
-                            mapIdx != s_2dPrevMapIdx || roomIdx != s_2dPrevRoomIdx) {
-                            s_2dLocked      = 0;
-                            s_2dHavePrevCam = 0;
-                            s_2dHaveTravel  = 0;
-                        }
-                        s_2dLastRunMs   = nowMs;
-                        s_2dPrevMapIdx  = mapIdx;
-                        s_2dPrevRoomIdx = roomIdx;
-                    }
-
-                    if (!g_DebugThirdPersonCam) {
-                        VECTOR3 camPos;
-                        SVECTOR camAng; // Q3.12
-                        vwGetViewAngle(&camAng);
-                        vwGetViewPosition(&camPos);
-                        camYaw = Q12_ANGLE_NORM_U(camAng.vy + Q12_ANGLE(360.0f));
-                        lookYaw = camYaw;
-
-                        /* Shot change, detected from the CAMERA alone: (a) its position
-                         * teleporting — the classic hard cut; (b) its own look yaw jumping
-                         * faster than any dolly/pan could swing it. Harry's position is
-                         * not an input to either test, so his running cannot false-trip
-                         * it (the pre-R0 bearing detector could — see d3bc008d2). A pan,
-                         * however fast it eases, stays far under 25 deg per 30fps frame
-                         * (= 750 deg/s). */
-                        if (s_2dHavePrevCam) {
-                            s32   cdx   = camPos.vx - s_2dPrevCamPos.vx;
-                            s32   cdz   = camPos.vz - s_2dPrevCamPos.vz;
-                            q3_12 swing = Math_AngleNormalizeSigned(lookYaw - s_2dPrevCamYaw);
-                            if ((s64)cdx * cdx + (s64)cdz * cdz > (s64)Q12(3.0f) * Q12(3.0f) ||
-                                ABS(swing) > TIMESTEP_SCALE_30_FPS(g_DeltaTime, Q12_ANGLE(25.0f))) {
-                                camSnap = 1;
-                            }
-                        }
-                        s_2dPrevCamPos  = camPos;
-                        s_2dPrevCamYaw  = lookYaw;
-                        s_2dHavePrevCam = 1;
-                        /* The stick maps through where he is on screen; the shot-change
-                         * test above stays on the look yaw, which his own running cannot
-                         * move. */
-                        Pc_2dScreenUpYaw(&player->position, &camYaw);
-                    } else {
-                        /* Orbit cam: the player drives it, it never changes shot. Drop the
-                         * fixed-cam history so toggling back to classic doesn't read the
-                         * gap as a snap. */
-                        s_2dHavePrevCam = 0;
-                        s_2dLocked      = 0;
-                    }
-
-                    /* Shot-change handling — the SH2(:EE) 2D-control rule, in two clearly
-                     * separate halves. Do NOT collapse them back together:
-                     *
-                     *  PAN  (the normal case): the basis TRACKS LIVE every frame, so
-                     *       "forward" is always the current shot's into-screen. Holding
-                     *       left/right under a following/panning camera therefore sweeps
-                     *       a broad arc — that is correct SH behaviour and is the thing
-                     *       both 0d2ae1514 (basis-lock-while-held) and 1c369c3c0
-                     *       (heading-lock-on-input-change) destroyed. Both locked on
-                     *       INPUT, which cannot tell a pan from a cut. Neither may come
-                     *       back.
-                     *
-                     *  SNAP (the shot actually changed, camSnap): with a direction held,
-                     *       LOCK. Harry keeps the world line he is already on instead of
-                     *       being re-mapped into a basis that may point back the way he
-                     *       came — re-mapping is what walks the player back into the
-                     *       trigger they just left and ping-pongs between two shots.
-                     *
-                     * WHILE LOCKED the stick still steers, +/-45 deg relative to the
-                     * stick angle held at lock time, applied to HARRY's heading — the
-                     * camera is free to pan without touching him. Pushing outside that
-                     * window is the deliberate escape valve back to live tracking, so the
-                     * lock can never trap you (this is the mechanism the port was missing
-                     * entirely). Neutral input also releases it; the next press re-samples
-                     * the current shot. Orbit cam never snaps, so it always tracks. */
-                    if (anyInput) {
-                        /* Stick angle in the screen frame (0 = into the screen, + = right).
-                         * world dir = basis + stick: identical to the old
-                         * inZ*forward + inX*right combination, since
-                         * inZ*(sin b, cos b) + inX*(cos b, -sin b) = r*(sin(b+s), cos(b+s))
-                         * for s = ratan2(inX, inZ). One ratan2 instead of two. */
-                        q3_12 stickYaw = ratan2(inXv, inZv);
-                        q3_12 targetYaw;
-
-                        if (camSnap && s_2dHaveTravel && !s_2dLocked) {
-                            s_2dLocked      = 1;
-                            s_2dLockHeading = s_2dTravelYaw;
-                            s_2dLockStick   = stickYaw;
-                            SH_DBG("[2DSNAP] locked heading %d (stick %d, live cam %d)",
-                                   (int)s_2dLockHeading, (int)stickYaw, (int)camYaw);
-                        }
-                        /* Fixed cameras: a direction, once pushed, is a line in the WORLD
-                         * until the stick is let go or pushed somewhere else. These cameras
-                         * turn to follow Harry, so a direction read off the live picture
-                         * every frame bends as he moves: he could not walk a straight line,
-                         * and holding left or right ran him round the camera. The picture
-                         * is consulted when the player gives a direction, not while he
-                         * holds one. The orbit cameras are the player's own and stay live. */
-                        else if (g_PcConfig.control2dHold && !g_DebugThirdPersonCam && !s_2dLocked) {
-                            s_2dLocked      = 1;
-                            s_2dLockHeading = Q12_ANGLE_NORM_U(camYaw + stickYaw + Q12_ANGLE(360.0f));
-                            s_2dLockStick   = stickYaw;
-                        }
-
-                        if (s_2dLocked) {
-                            q3_12 delta = Math_AngleNormalizeSigned(stickYaw - s_2dLockStick);
-                            /* 30 degrees with a held direction: every step of a D-pad or
-                             * keyboard is a new direction and is read off the picture, while
-                             * a stick still steers finely along the line it is on. */
-                            if (ABS(delta) <= (g_PcConfig.control2dHold ? Q12_ANGLE(30.0f) : Q12_ANGLE(45.0f))) {
-                                targetYaw = Q12_ANGLE_NORM_U(s_2dLockHeading + delta + Q12_ANGLE(360.0f));
-                            } else {
-                                s_2dLocked = 0;
-                                targetYaw  = Q12_ANGLE_NORM_U(camYaw + stickYaw + Q12_ANGLE(360.0f));
-                                SH_DBG("[2DSNAP] steering window exited (delta %d), tracking live", (int)delta);
-                            }
-                        } else {
-                            targetYaw = Q12_ANGLE_NORM_U(camYaw + stickYaw + Q12_ANGLE(360.0f));
-                        }
-
-                        move2dYaw      = targetYaw; /* travel this way regardless of facing */
-                        have2dMove     = 1;
-                        s_2dTravelYaw  = targetYaw;
-                        s_2dHaveTravel = 1;
-
-                        if (g_PcConfig.control2dTurnSpeed >= 400) {
-                            /* 2D Turn Speed's top: face the input direction at once */
-                            s_2dTurnVel = 0.0f;
-                            player->rotation.vy = Q12_ANGLE_NORM_U(targetYaw + Q12_ANGLE(360.0f));
-                        } else {
-                            /* COSMETIC ONLY: the mesh eases toward the travel direction.
-                             * It must never gate movement — see the g_Player_IsMovingForward
-                             * assignment below. A flat 900 deg/s finished a 45 deg diagonal
-                             * change in a frame and a half, which read as a snap on a
-                             * keyboard (and swung the flashlight with it): each 30 fps frame
-                             * now closes a quarter of what is left, so a diagonal settles over
-                             * about a third of a second, still capped at 900 deg/s so a
-                             * reversal spins rather than drifts. Both scale with
-                             * control_2d_turn_speed (400% snaps, above).
-                             * control_2d_turn_smoothing then has the turn rate itself
-                             * catch up with that over a few frames, so a turn winds up
-                             * instead of starting at full rate (the sequels' camera mods
-                             * turn this way). The ease-out above is the wind-down. */
-                            const float frames  = (float)g_DeltaTime / (float)TIMESTEP_30_FPS;
-                            const float speed   = (float)g_PcConfig.control2dTurnSpeed / 100.0f;
-                            const float keep    = 1.0f - 0.25f * speed;
-                            const float velKeep = 0.9f * (float)g_PcConfig.control2dTurnSmoothing / 100.0f;
-                            const float cap     = (float)Q12_ANGLE(30.0f) * speed;
-                            q3_12 diff   = Math_AngleNormalizeSigned(targetYaw - player->rotation.vy);
-                            float want   = (frames > 0.0f) ? (float)diff * (1.0f - powf(keep, frames)) / frames : 0.0f;
-                            q3_12 step;
-                            if (want >  cap) want =  cap;
-                            if (want < -cap) want = -cap;
-                            s_2dTurnVel += (want - s_2dTurnVel) * (1.0f - powf(velKeep, frames));
-                            step = (q3_12)(s_2dTurnVel * frames);
-                            if (step == 0 && diff != 0 && s_2dTurnVel * (float)diff > 0.0f) step = (diff > 0) - (diff < 0);
-                            /* Never past the direction: it stops there. */
-                            if ((diff >= 0 && step > diff) || (diff < 0 && step < diff))
-                            {
-                                step        = diff;
-                                s_2dTurnVel = 0.0f;
-                            }
-                            player->rotation.vy = Q12_ANGLE_NORM_U(player->rotation.vy + step + Q12_ANGLE(360.0f));
-                        }
-                    } else {
-                        s_2dLocked     = 0;
-                        s_2dHaveTravel = 0;
-                        s_2dTurnVel    = 0.0f;
-                    }
+                    s32   held       = g_Controller0->heldBtnFlags;
+                    q3_12 move2dYaw  = 0;  /* WORLD heading Harry should TRAVEL along (stick relative to camera) */
+                    int   anyInput   = Pc_2dSteer(player, 1, &move2dYaw);
+                    int   have2dMove = anyInput;
 
                     /* Reuse the shim's forward walk/run anim + speed by flagging a
                      * forward move. Harry TRAVELS along the move vector (set via the
@@ -8032,6 +8133,17 @@ void Player_StepWallStop_MovementCancel(s_SubCharacter* player, s32 animStatus0,
     }
 }
 
+/* An aimed walk is not dropped when the direction is let go: PSX carries it on
+ * at speed to the next footfall, up to half a second. Under tank controls that
+ * is the weight of the aim stance. Under 2D control (s_pcShimMoving is set in
+ * this function only by Pc_2dAimInput) every other walk stops with the stick,
+ * so the same stride read as Harry walking on by himself. */
+#ifdef SH_PC_PORT
+#define PC_AIM_WALK_STOPS_AT_ONCE (s_pcShimMoving != 0)
+#else
+#define PC_AIM_WALK_STOPS_AT_ONCE false
+#endif
+
 void Player_LowerBodyUpdate(s_SubCharacter* player, s_PlayerExtra* extra) // 0x80077D00
 {
     #define MOVE_DIST_MAX Q12(1000000.0f)
@@ -8510,7 +8622,8 @@ void Player_LowerBodyUpdate(s_SubCharacter* player, s_PlayerExtra* extra) // 0x8
                     if ((g_SysWork.playerWork.extra.lowerBodyState < PlayerLowerBodyState_Aim &&
                          g_SysWork.playerWork.extra.upperBodyState != PlayerUpperBodyState_AimStop) ||
                          (player->model.anim.keyframeIdx >= 10 && player->model.anim.keyframeIdx <= 11) ||
-                          player->model.anim.keyframeIdx == 22 || player->model.anim.keyframeIdx == 21)
+                          player->model.anim.keyframeIdx == 22 || player->model.anim.keyframeIdx == 21 ||
+                          PC_AIM_WALK_STOPS_AT_ONCE)
                     {
                         g_SysWork.playerWork.extra.lowerBodyState = PlayerLowerBodyState_Aim;
                     }
@@ -8553,7 +8666,8 @@ void Player_LowerBodyUpdate(s_SubCharacter* player, s_PlayerExtra* extra) // 0x8
                 else if ((g_SysWork.playerWork.extra.lowerBodyState < PlayerLowerBodyState_Aim &&
                           g_SysWork.playerWork.extra.upperBodyState != PlayerUpperBodyState_AimStop) ||
                          (player->model.anim.keyframeIdx >= 10 && player->model.anim.keyframeIdx <= 11) ||
-                          player->model.anim.keyframeIdx == 22 || player->model.anim.keyframeIdx == 21)
+                          player->model.anim.keyframeIdx == 22 || player->model.anim.keyframeIdx == 21 ||
+                          PC_AIM_WALK_STOPS_AT_ONCE)
                 {
                     // Aparently, code intended to change player's state if the player stop walking while either aiming or attacking.
                     if (g_SysWork.playerCombat.weaponAttack < WEAPON_ATTACK(EquippedWeaponId_Handgun, AttackInputType_Tap) &&
@@ -8966,7 +9080,8 @@ void Player_LowerBodyUpdate(s_SubCharacter* player, s_PlayerExtra* extra) // 0x8
                          (player->model.anim.keyframeIdx >= 56 &&
                           player->model.anim.keyframeIdx <= 57) ||
                          player->model.anim.keyframeIdx == 67 ||
-                         player->model.anim.keyframeIdx == 66)
+                         player->model.anim.keyframeIdx == 66 ||
+                         PC_AIM_WALK_STOPS_AT_ONCE)
                     {
                         g_SysWork.playerWork.extra.lowerBodyState = PlayerLowerBodyState_Aim;
                     }
@@ -9005,7 +9120,8 @@ void Player_LowerBodyUpdate(s_SubCharacter* player, s_PlayerExtra* extra) // 0x8
                 else if ((g_SysWork.playerWork.extra.lowerBodyState < PlayerLowerBodyState_Aim &&
                           g_SysWork.playerWork.extra.upperBodyState != PlayerUpperBodyState_AimStop) ||
                          (player->model.anim.keyframeIdx >= 56 && player->model.anim.keyframeIdx <= 57) ||
-                          player->model.anim.keyframeIdx == 67 || player->model.anim.keyframeIdx == 66)
+                          player->model.anim.keyframeIdx == 67 || player->model.anim.keyframeIdx == 66 ||
+                          PC_AIM_WALK_STOPS_AT_ONCE)
                 {
                     if (g_SysWork.playerCombat.weaponAttack < WEAPON_ATTACK(EquippedWeaponId_Handgun, AttackInputType_Tap) &&
                         aimState != 0)
@@ -10648,6 +10764,12 @@ void func_8007C0D8(s_SubCharacter* player, s_PlayerExtra* extra, GsCOORDINATE2* 
     coords->coord.t[0]                        = Q12_TO_Q8(player->position.vx);
     coords->coord.t[1]                        = Q12_TO_Q8(player->position.vy);
     coords->coord.t[2]                        = Q12_TO_Q8(player->position.vz);
+#ifdef SH_PC_PORT
+    PGXP_MatrixRegisterTranslationQ12(&coords->coord,
+                                      player->position.vx,
+                                      player->position.vy,
+                                      player->position.vz);
+#endif
 }
 
 void Player_ReceiveDamage(s_SubCharacter* player, s_PlayerExtra* extra) // 0x8007C800
@@ -12766,6 +12888,10 @@ void Player_Controller(void) // 0x8007F32C
         }
     }
 
+#ifdef SH_PC_PORT
+    s_pcAimMoveLocked = 0;
+#endif
+
     // This is the conditional that makes impossible to move when aiming with specific weapons.
     if (g_SysWork.playerCombat.isAiming && (g_SysWork.playerCombat.weaponAttack == WEAPON_ATTACK(EquippedWeaponId_HuntingRifle, AttackInputType_Tap) ||
                                                       (g_SysWork.playerCombat.weaponAttack < WEAPON_ATTACK(EquippedWeaponId_Handgun, AttackInputType_Tap) &&
@@ -12773,6 +12899,9 @@ void Player_Controller(void) // 0x8007F32C
                                                         WEAPON_ATTACK_ID_GET(g_SysWork.playerCombat.weaponAttack) == EquippedWeaponId_RockDrill ||
                                                         WEAPON_ATTACK_ID_GET(g_SysWork.playerCombat.weaponAttack) == EquippedWeaponId_Katana))))
     {
+#ifdef SH_PC_PORT
+        s_pcAimMoveLocked = 1;
+#endif
         if (g_Player_IsMovingForward)
         {
             g_Player_RockDrill_DirectionAttack = 1;

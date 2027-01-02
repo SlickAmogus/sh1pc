@@ -2589,15 +2589,14 @@ void Pc_ConsoleExec(const char* line)
     } else if (strcmp(cmd, "GPUBENCH") == 0) {
         cmd_gpubench();
     } else if (strcmp(cmd, "WORLDDEPTH") == 0) {
-        /* worlddepth 0|1 -- depth function for static opaque world under PGXP.
-         * 1 = GL_ALWAYS (paint order alone decides), 0 = GL_LEQUAL (a nearer
-         * coplanar face wins whatever order it was drawn in). Live toggle for the
-         * central Silent Hill road flicker. */
+        /* worlddepth 0|1|2 -- depth rule for static opaque world under PGXP;
+         * the rules are set out at g_PsxWorldDepthAlways in PsyX_GPU.cpp. */
         extern int g_PsxWorldDepthAlways;
-        if (arg[0] == '1') g_PsxWorldDepthAlways = 1;
-        else if (arg[0] == '0') g_PsxWorldDepthAlways = 0;
-        else g_PsxWorldDepthAlways = !g_PsxWorldDepthAlways;
-        cprintf("world depth: %s", g_PsxWorldDepthAlways ? "ALWAYS (paint order)" : "LEQUAL (nearer wins)");
+        static const char* const names[3] = {
+            "0 LEQUAL (nearer wins)", "1 ALWAYS (paint order)", "2 paint order among the nearest, depth for the rest"
+        };
+        if (arg[0] >= '0' && arg[0] <= '2') g_PsxWorldDepthAlways = arg[0] - '0';
+        cprintf("world depth: %s", names[g_PsxWorldDepthAlways]);
     } else if (strcmp(cmd, "DAYTIMELIGHT") == 0) {
         /* daytimelight [0|1] -- the flashlight and the match in rooms the game
          * lights itself. Saved; takes hold at the next door or area. */
