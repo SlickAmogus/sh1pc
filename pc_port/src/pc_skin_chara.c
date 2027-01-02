@@ -3281,6 +3281,27 @@ void Pc_SkinChara_Bone(void* chara, int boneIdx, MATRIX* worldMat, MATRIX* viewM
             ch->rv[boneIdx][r * 3 + c] = viewMat->m[r][c] / 4096.0f;
         ch->tv[boneIdx][r] = (float)viewMat->t[r];
     }
+    /* Under PGXP the stock parts are projected with the unrounded copy of this
+     * matrix where there is one (PGXP_MatrixLookup*, the copy RTPS takes). The
+     * model shares its arm and hip rings with those parts, so it has to stand
+     * on the same numbers: on the matrix's integers it sat up to a unit away
+     * from them, a seam at the waist and the arms. Both return 0 with PGXP off. */
+    {
+        extern int PGXP_MatrixLookup(const MATRIX* m, double exact[9]);
+        extern int PGXP_MatrixLookupTranslation(const MATRIX* m, double exact[3]);
+        double     er[9], et[3];
+
+        if (PGXP_MatrixLookup(viewMat, er))
+        {
+            for (i = 0; i < 9; i++)
+                ch->rv[boneIdx][i] = (float)er[i];
+        }
+        if (PGXP_MatrixLookupTranslation(viewMat, et))
+        {
+            for (r = 0; r < 3; r++)
+                ch->tv[boneIdx][r] = (float)et[r];
+        }
+    }
     for (r = 0; r < 3; r++)
     {
         for (c = 0; c < 3; c++)
