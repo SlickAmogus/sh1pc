@@ -68,6 +68,52 @@ static const s_JpnUiEntry s_JpnInv[] = {
 };
 #define JPN_INV_COUNT ((int)(sizeof(s_JpnInv) / sizeof(s_JpnInv[0])))
 
+/* Native UTF-8 Simplified Chinese tables (PC Options, Title, Inventory, Pause,
+ * Achievements, Controls). Encoded lazily via Pc_KanjiEncodeUtf8 into
+ * persistent 0xF0xx slots so no glyph is limited to the old ku 16..47 set. */
+typedef struct {
+    const char* us;
+    const char* zhUtf8;
+} s_ZhUtf8Entry;
+
+static const s_ZhUtf8Entry s_ZhExtra[] = {
+#include "lang_jpn_zh_extra.inc"
+};
+#define ZH_EXTRA_COUNT ((int)(sizeof(s_ZhExtra) / sizeof(s_ZhExtra[0])))
+static char* s_ZhExtraEncoded[ZH_EXTRA_COUNT];
+
+static const s_ZhUtf8Entry s_ZhInv[] = {
+    { "Equipment", "物品栏" },
+    { "Exit",      "返回" },
+    { "Option",    "选项" },
+    { "Map",       "地图" },
+    { "Command",   "指令" },
+    { "Status",    "状态" },
+    { "Name:",     "名称：" },
+};
+#define ZH_INV_COUNT ((int)(sizeof(s_ZhInv) / sizeof(s_ZhInv[0])))
+static char* s_ZhInvEncoded[ZH_INV_COUNT];
+
+static const char* ZhUtf8Lookup(const s_ZhUtf8Entry* tbl, char** cache, int count, const char* us)
+{
+    int i;
+
+    for (i = 0; i < count; i++)
+    {
+        if (tbl[i].us[0] == us[0] && strcmp(tbl[i].us, us) == 0)
+        {
+            if (cache[i] == NULL)
+            {
+                char tmp[256];
+                Pc_KanjiEncodeUtf8(tbl[i].zhUtf8, tmp, (int)sizeof(tmp));
+                cache[i] = strdup(tmp);
+            }
+            return cache[i];
+        }
+    }
+    return NULL;
+}
+
 static const char* JpnUiLookup(const s_JpnUiEntry* tbl, int count, const char* us)
 {
     int i;
@@ -88,6 +134,12 @@ const char* Pc_JpnInventoryLabel(const char* us)
      * own VIN overlays, so they still need that disc.) */
     if (!Pc_LangSjisActive() || us == NULL)
         return NULL;
+    if (Pc_KanjiChineseActive() && Pc_KanjiHasUtf8Font())
+    {
+        const char* zh = ZhUtf8Lookup(s_ZhInv, s_ZhInvEncoded, ZH_INV_COUNT, us);
+        if (zh != NULL)
+            return zh;
+    }
     return JpnUiLookup(s_JpnInv, JPN_INV_COUNT, us);
 }
 
@@ -95,6 +147,12 @@ const char* Pc_JpnUiText(const char* us)
 {
     if (!Pc_LangSjisActive() || us == NULL)
         return NULL;
+    if (Pc_KanjiChineseActive() && Pc_KanjiHasUtf8Font())
+    {
+        const char* zh = ZhUtf8Lookup(s_ZhExtra, s_ZhExtraEncoded, ZH_EXTRA_COUNT, us);
+        if (zh != NULL)
+            return zh;
+    }
     return JpnUiLookup(s_JpnUi, JPN_UI_COUNT, us);
 }
 
@@ -293,6 +351,13 @@ const char* Pc_JpnMenuText(const char* us)
      * exists to avoid. NULL means "keep what the port compiled". */
     if (g_PcConfig.jpLanguage == JP_LANG_ENGLISH)
         return NULL;
+
+    if (Pc_KanjiChineseActive() && Pc_KanjiHasUtf8Font())
+    {
+        const char* zh = ZhUtf8Lookup(s_ZhExtra, s_ZhExtraEncoded, ZH_EXTRA_COUNT, us);
+        if (zh != NULL)
+            return zh;
+    }
 
     {
         const char* ui = JpnUiLookup(s_JpnUi, JPN_UI_COUNT, us);
