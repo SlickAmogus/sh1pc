@@ -10,6 +10,8 @@
 #include "main/fsqueue.h"       /* FILE_1ST_FONT16_TIM */
 #include "sh_log.h"
 
+extern int Font_RuTtfLive(void);
+
 /* Alphabet order used by both halves of every charset table. Ё/ё sit where a
  * Russian keyboard puts them rather than at their Unicode home, so one index
  * covers all 33 letters. */

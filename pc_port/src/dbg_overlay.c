@@ -2168,7 +2168,8 @@ void DbgOverlay_Update(void)
                 extern int g_cfg_calibBar; g_cfg_calibBar = 0;
                 /* Same cancel feedback the menu's own back-out plays, so leaving
                  * by this key is not silent. */
-                Sd_PlaySfx(Sfx_MenuCancel, 0, Q8(0.25f));
+        extern void Sd_PlaySfx(s32 sfxId, s32 balance, s32 vol);
+        Sd_PlaySfx(Sfx_MenuCancel, 0, Q8(0.25f));
                 g_GameWork.gameStateSteps[0] = OptionsMenuState_LeaveBrightness;
             } else if (g_GameWork.gameState == GameState_MainMenu) {
                 exit(0);

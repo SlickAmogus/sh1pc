@@ -24,6 +24,8 @@
 #include "game.h"
 #include "inline_no_dmpsx.h"
 
+extern void Sd_PlaySfx(s32 sfxId, s32 balance, s32 vol);
+
 #include "bodyprog/bodyprog.h"
 #include "bodyprog/item_screens.h"
 #include "bodyprog/items.h"

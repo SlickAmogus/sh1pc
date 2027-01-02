@@ -187,6 +187,10 @@ list(FILTER PC_PORT_SOURCES EXCLUDE REGEX "map_overlay_stub\\.c$")
 # PC PORT: drop the combat_target.c aiming shim; the real decompiled func_8005CD38
 # (src/bodyprog/bodyprog_combat_8005BF38.c) now provides target selection.
 list(FILTER PC_PORT_SOURCES EXCLUDE REGEX "combat_target\\.c$")
+# The map editor lives in its own executable (SilentHillEditor, see below); the
+# game no longer compiles editor sources or ImGui.
+list(FILTER PC_PORT_SOURCES EXCLUDE REGEX "src/editor/")
+list(FILTER PC_PORT_SOURCES EXCLUDE REGEX "main_pc\\.c$")
 
 # Windows: compile the .rc so the exe carries an application icon (Explorer,
 # taskbar, title bar). windres resolves the ICON path relative to the .rc dir.
@@ -259,7 +263,13 @@ else()
     message(STATUS "Lua scripting: disabled (third_party/lua missing)")
 endif()
 
+set(MAP_EDITOR_SOURCES
+    src/pc_story_mod.c
+    src/pc_compat_shm.c
+)
+
 add_executable(SilentHillPC
+    src/main_pc.c
     ${PC_PORT_SOURCES}
     ${MAIN_SOURCES}
     ${BODYPROG_SOURCES}
@@ -267,6 +277,7 @@ add_executable(SilentHillPC
     ${MAP_SOURCES}
     ${SH_APP_RESOURCES}
 )
+target_include_directories(SilentHillPC PRIVATE third_party/cgltf)
 
 # Export symbols from the executable so map overlay DLLs can link against it.
 # On Linux, ENABLE_EXPORTS adds -rdynamic so dlopen'd libraries see exe symbols.
@@ -371,21 +382,6 @@ if(WIN32 AND SH_SDL3_RUNTIME AND EXISTS "${CMAKE_SOURCE_DIR}/sdl/SDL3.dll")
     )
 endif()
 
-# The Linux download carries SDL and OpenAL beside the program
-# (tools/build_linux_libs.sh, which also says why DT_RPATH). A build without
-# them there takes the system's, as before.
-if(UNIX AND NOT APPLE AND NOT ANDROID AND NOT EMSCRIPTEN)
-    # The install run path for the build too: CMake ends a build one with a ":",
-    # which is the current folder. USE_LINK_PATH keeps libraries it links from
-    # elsewhere working.
-    set_target_properties(SilentHillPC PROPERTIES
-        INSTALL_RPATH "$ORIGIN"
-        INSTALL_RPATH_USE_LINK_PATH ON
-        BUILD_WITH_INSTALL_RPATH ON
-    )
-    target_link_options(SilentHillPC PRIVATE "LINKER:--disable-new-dtags")
-endif()
-
 # Game-specific defines (only on our target, NOT PsyCross)
 target_compile_definitions(SilentHillPC PRIVATE
     VER_${SH_VERSION}
@@ -481,6 +477,10 @@ find_path(JPEG_INCLUDE_DIR jpeglib.h)
 target_link_libraries(SilentHillPC PRIVATE
     psycross_static
 )
+if(WIN32)
+    # Map editor MCP server (loopback HTTP on 127.0.0.1:8765).
+    target_link_libraries(SilentHillPC PRIVATE ws2_32)
+endif()
 
 # Lua scripting (randomizer): link the vendored interpreter + flag its presence.
 if(SH_HAVE_LUA)
@@ -674,7 +674,7 @@ if(SH_FMV_FFMPEG)
 endif()
 
 if(WIN32)
-    target_link_libraries(SilentHillPC PRIVATE opengl32 winmm m)
+    target_link_libraries(SilentHillPC PRIVATE opengl32 winmm winhttp m)
 elseif(UNIX)
     find_package(OpenGL REQUIRED)
     target_link_libraries(SilentHillPC PRIVATE OpenGL::GL)
@@ -728,8 +728,11 @@ else()
     if(CMAKE_C_COMPILER_ID STREQUAL "GNU" AND CMAKE_C_COMPILER_VERSION VERSION_GREATER_EQUAL 14)
         target_compile_options(SilentHillPC PRIVATE
             $<$<COMPILE_LANGUAGE:C>:-Wno-error=implicit-function-declaration>
+            $<$<COMPILE_LANGUAGE:C>:-Wno-error=int-conversion>
+            $<$<COMPILE_LANGUAGE:C>:-Wno-error=return-mismatch>
             $<$<COMPILE_LANGUAGE:C>:-Wno-error=implicit-int>
             $<$<COMPILE_LANGUAGE:C>:-Wno-error=int-conversion>
+            $<$<COMPILE_LANGUAGE:C>:-Wno-error=return-mismatch>
             $<$<COMPILE_LANGUAGE:C>:-Wno-error=incompatible-pointer-types>
             $<$<COMPILE_LANGUAGE:C>:-Wno-error=declaration-missing-parameter-type>
             $<$<COMPILE_LANGUAGE:C>:-Wno-error=return-mismatch>
@@ -867,6 +870,126 @@ if(SH_STATIC_MAPS)
     endif()
 elseif(SH_BUILD_MAP_DLLS)
     add_subdirectory(maps)
+endif()
+
+# =============================================================================
+# Standalone Map Editor (Qt 6 Widgets) — SilentHillEditor.exe
+# =============================================================================
+# The editor shares the game's source tree (file table, story-mod runtime,
+# renderer stubs) so it links the same core sources as SilentHillPC minus
+# main_pc.c. It needs Qt 6 Widgets + OpenGLWidgets + Svg (MSYS2:
+#   pacman -S mingw-w64-x86_64-qt6-base mingw-w64-x86_64-qt6-svg
+# ). Without Qt the game still builds; only the editor target is skipped.
+find_package(Qt6 QUIET COMPONENTS Widgets OpenGLWidgets Svg)
+if(Qt6_FOUND)
+    set(EDITOR_SOURCES
+        src/editor/map_editor_qt.cpp
+        src/editor/editor_main_stubs.c
+        ${PC_PORT_SOURCES}
+        ${MAIN_SOURCES}
+        ${BODYPROG_SOURCES}
+        ${SCREEN_SOURCES}
+        ${MAP_SOURCES}
+    )
+    add_executable(SilentHillEditor ${EDITOR_SOURCES})
+    target_compile_definitions(SilentHillEditor PRIVATE
+        VER_${SH_VERSION}
+        SH_PC_PORT
+        SKIP_ASM
+    )
+    if(SH_DEBUG)
+        target_compile_definitions(SilentHillEditor PRIVATE SH_DEBUG=1)
+    endif()
+    if(SH_HAVE_LUA)
+        target_link_libraries(SilentHillEditor PRIVATE lua_static)
+        target_compile_definitions(SilentHillEditor PRIVATE SH_LUA=1)
+    endif()
+    if(SH_HAVE_RETROACHIEVEMENTS)
+        target_link_libraries(SilentHillEditor PRIVATE rcheevos_static)
+        target_compile_definitions(SilentHillEditor PRIVATE SH_RETROACHIEVEMENTS=1)
+        if(WIN32)
+            target_link_libraries(SilentHillEditor PRIVATE winhttp)
+        else()
+            if(CURL_FOUND)
+                target_link_libraries(SilentHillEditor PRIVATE CURL::libcurl)
+                target_compile_definitions(SilentHillEditor PRIVATE SH_RA_HAVE_CURL=1)
+            endif()
+        endif()
+    endif()
+    if(FFMPEG_HEADERS_FOUND)
+        if(FFMPEG_HEADER_DIRS)
+            target_include_directories(SilentHillEditor PRIVATE ${FFMPEG_HEADER_DIRS})
+        endif()
+        target_compile_definitions(SilentHillEditor PRIVATE SH_FMV_FFMPEG)
+    endif()
+    target_include_directories(SilentHillEditor PRIVATE
+        "${CMAKE_SOURCE_DIR}/include"
+        "${CMAKE_SOURCE_DIR}/include/psyq_compat"
+        "${CMAKE_SOURCE_DIR}/src"
+        "${DECOMP_DIR}/include"
+        "${DECOMP_DIR}/include/decomp"
+        "${PSYCROSS_DIR}/include/psx"
+        "${PSYCROSS_DIR}/include"
+        "${CMAKE_SOURCE_DIR}/third_party/cgltf"
+        "${CMAKE_BINARY_DIR}"
+    )
+    target_link_libraries(SilentHillEditor PRIVATE
+        Qt6::Widgets Qt6::OpenGLWidgets Qt6::Svg
+        psycross_static
+    )
+    if(WIN32)
+        target_link_libraries(SilentHillEditor PRIVATE ws2_32 opengl32 winmm winhttp m)
+    elseif(UNIX)
+        target_link_libraries(SilentHillEditor PRIVATE OpenGL::GL)
+    endif()
+    if(SDL2_FOUND)
+        target_link_libraries(SilentHillEditor PRIVATE SDL2::SDL2)
+        get_target_property(_sdl2_incs_ed SDL2::SDL2 INTERFACE_INCLUDE_DIRECTORIES)
+        if(_sdl2_incs_ed)
+            foreach(_d IN LISTS _sdl2_incs_ed)
+                if(_d MATCHES "/SDL2$")
+                    get_filename_component(_parent "${_d}" DIRECTORY)
+                    target_include_directories(SilentHillEditor PRIVATE "${_parent}")
+                endif()
+            endforeach()
+        endif()
+    elseif(SDL2_LIBRARIES)
+        target_link_libraries(SilentHillEditor PRIVATE ${SDL2_LIBRARIES})
+        target_include_directories(SilentHillEditor PRIVATE ${SDL2_INCLUDE_DIRS})
+    endif()
+    if(JPEG_LIBRARY)
+        target_link_libraries(SilentHillEditor PRIVATE ${JPEG_LIBRARY})
+        if(JPEG_INCLUDE_DIR)
+            target_include_directories(SilentHillEditor PRIVATE ${JPEG_INCLUDE_DIR})
+        endif()
+    else()
+        target_link_libraries(SilentHillEditor PRIVATE jpeg)
+    endif()
+    add_dependencies(SilentHillEditor gen_build_info gen_default_config)
+    if(WIN32)
+        target_link_options(SilentHillEditor PRIVATE "-Wl,--subsystem,windows" "-Wl,-emainCRTStartup")
+    endif()
+    if(NOT MSVC)
+        target_compile_options(SilentHillEditor PRIVATE
+            -Wall
+            -Wno-unused-variable
+            -Wno-unused-function
+            -Wno-sign-compare
+            -Wno-missing-braces
+            -Wno-pointer-to-int-cast
+            -Wno-int-to-pointer-cast
+            -Wno-incompatible-pointer-types
+            -Wno-discarded-qualifiers
+            -Wno-builtin-declaration-mismatch
+            $<$<COMPILE_LANGUAGE:C>:-Wno-error=implicit-function-declaration>
+            $<$<COMPILE_LANGUAGE:C>:-Wno-error=int-conversion>
+            $<$<COMPILE_LANGUAGE:C>:-Wno-error=return-mismatch>
+        )
+    endif()
+    message(STATUS "Map editor: SilentHillEditor (Qt 6 Widgets) enabled")
+else()
+    message(STATUS "Qt 6 not found - SilentHillEditor (map editor) will NOT be built. "
+                   "MSYS2: pacman -S mingw-w64-x86_64-qt6-base mingw-w64-x86_64-qt6-svg")
 endif()
 
 # =============================================================================
