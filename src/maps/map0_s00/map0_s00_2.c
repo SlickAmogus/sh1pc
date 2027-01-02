@@ -7,6 +7,7 @@
 #include "maps/map0/map0_s00.h"
 #ifdef SH_PC_PORT
 #include "sh_log.h"
+#include "pc_config.h"
 #include <stdio.h>
 #endif
 #include "maps/particle.h"
@@ -814,6 +815,46 @@ void MapEvent_CutsceneCherylRedirect3(void) // 0x800DADD4
     }
 }
 
+#ifdef SH_PC_PORT
+/* Cheryl's run in one piece. The console hides her as soon as the fog would (16.5 m from the camera
+ * on the street, 14.5 m from Harry in the alley, or off screen) and puts her down again further on.
+ * With the far town drawn that shows as her vanishing and coming back, so there she runs the whole
+ * way instead: to the alley, down it and out by the door at its end. (config: cheryl_alley_run) */
+static bool Pc_CherylRunsThrough(void)
+{
+    extern int g_PcCherylAlleyRun;
+
+    if (g_PcCherylAlleyRun == 2)
+    {
+        return Pc_WholeMapDrawActive() != 0;
+    }
+    return g_PcCherylAlleyRun != 0;
+}
+
+/* The console parks her at (1, 1), raw, while she is hidden. */
+static bool Pc_CherylParked(void)
+{
+    return g_SysWork.npcs[0].position.vx == 1 && g_SysWork.npcs[0].position.vz == 1;
+}
+
+/* A scene that would put her down ahead of Harry leaves her be when she is out and already ahead
+ * of him in the alley (or gone through the door). */
+static bool Pc_CherylKeepsPlace(void)
+{
+    if (!Pc_CherylRunsThrough())
+    {
+        return false;
+    }
+    if (Savegame_EventFlagGet(EventFlag_11))
+    {
+        return true;
+    }
+    return g_SysWork.npcs[0].model.charaId == Chara_Cheryl && !Pc_CherylParked() &&
+           g_SysWork.npcs[0].position.vx < Q12(-58.0f) &&
+           g_SysWork.npcs[0].position.vz < g_SysWork.playerWork.player.position.vz - Q12(5.0f);
+}
+#endif
+
 void MapEvent_CutsceneCherylIntoTheAlley(void) // 0x800DAEFC
 {
     q19_12 offsetY;
@@ -830,9 +871,14 @@ void MapEvent_CutsceneCherylIntoTheAlley(void) // 0x800DAEFC
             Player_ControlFreeze();
 
             // Warp Cheryl to starting position in the alley.
-            cherylChara.position.vx = Q12(-62.0f);
-            cherylChara.rotation.vy = Q12_ANGLE(180.0f);
-            cherylChara.position.vz = g_SysWork.playerWork.player.position.vz - Q12(19.0f);
+#ifdef SH_PC_PORT
+            if (!Pc_CherylKeepsPlace())
+#endif
+            {
+                cherylChara.position.vx = Q12(-62.0f);
+                cherylChara.rotation.vy = Q12_ANGLE(180.0f);
+                cherylChara.position.vz = g_SysWork.playerWork.player.position.vz - Q12(19.0f);
+            }
 
             SysWork_StateStepIncrementAfterFade(0, true, 2, Q12(0.0f), false);
             SysWork_StateStepIncrement(0);
@@ -909,6 +955,10 @@ void MapEvent_CutsceneCherylIntoTheAlley(void) // 0x800DAEFC
             Savegame_EventFlagSet(EventFlag_7);
             Savegame_EventFlagSet(EventFlag_8);
 
+#ifdef SH_PC_PORT
+            // Running through, she may be past the alley's end and on her way to the door by now.
+            if (!Savegame_EventFlagGet(EventFlag_9))
+#endif
             func_800865FC(true, 1, 0, Q12_ANGLE(180.0f), Q12(-62.0f), Q12(49.0f));
     }
 
@@ -944,9 +994,14 @@ void func_800DB26C(void) // 0x800DB26C
             func_800865FC(true, 0, 0, Q12_ANGLE(-90.0f), Q12(-60.5f), playerChara.position.vz);
 
             // Warp Cheryl.
-            cherylChara.position.vx = Q12(-62.0f);
-            cherylChara.rotation.vy = Q12_ANGLE(180.0f);
-            cherylChara.position.vz = playerChara.position.vz - Q12(9.0f);
+#ifdef SH_PC_PORT
+            if (!Pc_CherylKeepsPlace())
+#endif
+            {
+                cherylChara.position.vx = Q12(-62.0f);
+                cherylChara.rotation.vy = Q12_ANGLE(180.0f);
+                cherylChara.position.vz = playerChara.position.vz - Q12(9.0f);
+            }
 
             SysWork_StateStepIncrement(0);
 
@@ -981,6 +1036,9 @@ void func_800DB26C(void) // 0x800DB26C
             SysWork_StateStepIncrementAfterFade(0, false, 2, Q12(0.0f), false);
             Savegame_EventFlagSet(EventFlag_7);
 
+#ifdef SH_PC_PORT
+            if (!Savegame_EventFlagGet(EventFlag_9))
+#endif
             func_800865FC(true, 1, 0, Q12_ANGLE(180.0f), Q12(-62.0f), Q12(49.0f));
             Player_ControlUnfreeze(false);
 
@@ -1489,6 +1547,40 @@ void func_800DC33C(void) // 0x800DC33C
     }
 
     vwGetViewPosition(&camPos);
+#ifdef SH_PC_PORT
+    if (Pc_CherylRunsThrough() && !Pc_CherylParked())
+    {
+        static q19_12 s_inMouthTime = Q12(0.0f);
+        q19_12        toAlley;
+
+        // Not hidden: once she is in the alley she goes on down it, at the speed she has.
+        toAlley = Math_Vector2MagCalcSafeQ6(g_SysWork.npcs[0].position.vx - Q12(-62.0f),
+                                            g_SysWork.npcs[0].position.vz - Q12(108.0f));
+        if (g_SysWork.npcs[0].position.vx < Q12(-58.0f))
+        {
+            s_inMouthTime += g_DeltaTime;
+        }
+        else
+        {
+            s_inMouthTime = Q12(0.0f);
+        }
+
+        // At the point the street's run ends on, or past it (a scene set her target further down),
+        // or held up at the alley's mouth for 4 seconds.
+        if (toAlley < Q12(1.0f) ||
+            (g_SysWork.npcs[0].position.vx < Q12(-58.0f) && g_SysWork.npcs[0].position.vz < Q12(108.5f)) ||
+            s_inMouthTime > Q12(4.0f))
+        {
+            s_inMouthTime = Q12(0.0f);
+            func_800865FC(true, 1, 0, Q12_ANGLE(180.0f), Q12(-62.0f), Q12(49.0f));
+            sharedFunc_800D88AC_0_s00(&g_SysWork.npcs[0]);
+            D_800DFAD4 = D_800DFAD0;
+            Savegame_EventFlagSet(EventFlag_6);
+            return;
+        }
+        goto pcKeepRunning;
+    }
+#endif
     if (Math_Vector2MagCalcSafeQ6(g_SysWork.npcs[0].position.vx - camPos.vx,
                             g_SysWork.npcs[0].position.vz - camPos.vz) <= Q12(16.5f) &&
         g_SysWork.npcs[0].position.vx >= Q12(-58.0f))
@@ -1514,6 +1606,9 @@ block7:
             }
         }
 
+#ifdef SH_PC_PORT
+pcKeepRunning:
+#endif
         var_s1 = Math_AngleNormalizeSigned(ratan2(g_SysWork.npcs[0].position.vx - g_SysWork.playerWork.player.position.vx,
                                       g_SysWork.npcs[0].position.vz - g_SysWork.playerWork.player.position.vz) -
                                g_SysWork.playerWork.player.headingAngle);
@@ -1574,6 +1669,23 @@ void func_800DC694(void) // 0x800DC694
     mag = Math_Vector2MagCalcSafeQ6(g_SysWork.npcs[0].position.vx - g_SysWork.playerWork.player.position.vx,
                               (g_SysWork.npcs[0].position.vz - g_SysWork.playerWork.player.position.vz) - Q12(2.0f));
 
+#ifdef SH_PC_PORT
+    if (Pc_CherylRunsThrough() && !Pc_CherylParked())
+    {
+        // Down the alley without waiting for Harry to reach it, and not hidden on the way.
+        if (g_SysWork.npcs[0].position.vz >= Q12(49.0f))
+        {
+            goto pcKeepRunning;
+        }
+
+        // At its end: straight on to the door, without the wait for Harry to come near.
+        func_800865FC(true, 1, 0, Q12_ANGLE(90.0f), Q12(-57.0f), Q12(47.0f));
+        sharedFunc_800D88AC_0_s00(&g_SysWork.npcs[0]);
+        Savegame_EventFlagSet(EventFlag_9);
+        Savegame_EventFlagSet(EventFlag_10);
+        return;
+    }
+#endif
     if (!Savegame_EventFlagGet(EventFlag_7))
     {
         sharedFunc_800D88AC_0_s00(&g_SysWork.npcs[0]);
@@ -1602,6 +1714,9 @@ block7:
             }
         }
 
+#ifdef SH_PC_PORT
+pcKeepRunning:
+#endif
         temp_a0_2 = Q12_MULT(g_SysWork.playerWork.player.moveSpeed, Math_Cos(g_SysWork.playerWork.player.headingAngle + Q12_ANGLE(180.0f)));
         if (temp_a0_2 > Q12(1.8f))
         {

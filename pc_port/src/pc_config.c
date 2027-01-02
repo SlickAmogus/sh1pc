@@ -911,6 +911,12 @@ void PcConfig_Load(const char* path)
             extern int g_PcPackFont;
             g_PcPackFont = (atoi(value) != 0);
         }
+        else if (strcmp(key, "cheryl_alley_run") == 0)
+        {
+            extern int g_PcCherylAlleyRun;
+            int        v = atoi(value);
+            g_PcCherylAlleyRun = (v < 0) ? 0 : ((v > 2) ? 2 : v);
+        }
         else if (strcmp(key, "whole_map_exteriors") == 0)
         {
             int v = atoi(value);
@@ -2138,6 +2144,11 @@ static void PcConfig_SimpleNewPlayer(void)
 /* rt: 0 = no ray tracing, else its level, with rtHalf, rtRays (shadow), rtAoRays
  * and rtGi (bounce rays, 0 = no bounce light). */
 typedef struct { int native, vsync, fps, filter, msaa, pgxp, flash, shadow, decals, town, preload, pplight, charaPp, hero, rt, rtHalf, rtRays, rtAoRays, rtGi, volFog; float fog; } SimplePreset;
+
+/* Cheryl in the opening (config key: cheryl_alley_run): 0 = as the console (hidden once the fog would
+ * hide her, put down again further on), 1 = she runs the whole way to the alley's door, 2 auto
+ * (default) = 1 while the far town is drawn, where the hiding shows. Read in map0_s00_2.c. */
+int g_PcCherylAlleyRun = 2;
 
 static void PcConfig_SimplePresetValues(int p, SimplePreset* v)
 {
