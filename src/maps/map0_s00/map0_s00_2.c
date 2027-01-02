@@ -1673,7 +1673,10 @@ void func_800DC694(void) // 0x800DC694
     if (Pc_CherylRunsThrough() && !Pc_CherylParked())
     {
         // Down the alley without waiting for Harry to reach it, and not hidden on the way.
-        if (g_SysWork.npcs[0].position.vz >= Q12(49.0f))
+        // The run ends on Z 49 itself and stops a step short of it: the console's test for
+        // "past the end" (below 49) never comes true for her, and she stood there. Hidden at
+        // 14.5 m as she is on the console, nobody ever saw that.
+        if (g_SysWork.npcs[0].position.vz >= Q12(49.5f))
         {
             goto pcKeepRunning;
         }
