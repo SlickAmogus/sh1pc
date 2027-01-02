@@ -38,20 +38,20 @@ void Cybil_Update(s_SubCharacter* chara, s_AnmHeader* anmHdr, GsCOORDINATE2* coo
     }
     if (chara->model.controlState == 0)
     {
-        Ai_Cybil_Init(chara);
+        Cybil_Init(chara);
     }
-    Ai_Cybil_AnimStateUpdate(chara, coords);
-    Ai_Cybil_MovementUpdate(chara, coords);
-    Ai_Cybil_AnimUpdate(chara, anmHdr, coords);
+    Cybil_AnimStateUpdate(chara, coords);
+    Cybil_MovementUpdate(chara, coords);
+    Cybil_AnimUpdate(chara, anmHdr, coords);
 #else
     if (chara->model.controlState == 0)
     {
-        Ai_Cybil_Init(chara);
+        Cybil_Init(chara);
     }
 
-    Ai_Cybil_AnimStateUpdate(chara, coords);
-    Ai_Cybil_MovementUpdate(chara, coords);
-    Ai_Cybil_AnimUpdate(chara, anmHdr, coords);
+    Cybil_AnimStateUpdate(chara, coords);
+    Cybil_MovementUpdate(chara, coords);
+    Cybil_AnimUpdate(chara, anmHdr, coords);
 #endif
 }
 
@@ -61,7 +61,7 @@ void Cybil_Update(s_SubCharacter* chara, s_AnmHeader* anmHdr, GsCOORDINATE2* coo
  * MAP6_S01: 0x800CE570
  * MAP7_S03: 0x800D110C
  */
-void Ai_Cybil_AnimUpdate(s_SubCharacter* chara, s_AnmHeader* animHdr, GsCOORDINATE2* coords)
+void Cybil_AnimUpdate(s_SubCharacter* chara, s_AnmHeader* animHdr, GsCOORDINATE2* coords)
 {
     s_AnimInfo* animInfo;
 
@@ -78,7 +78,7 @@ void Ai_Cybil_AnimUpdate(s_SubCharacter* chara, s_AnmHeader* animHdr, GsCOORDINA
  * MAP6_S01: 0x800CE5B8
  * MAP7_S03: 0x800D1154
  */
-void Ai_Cybil_MovementUpdate(s_SubCharacter* chara, GsCOORDINATE2* coords)
+void Cybil_MovementUpdate(s_SubCharacter* chara, GsCOORDINATE2* coords)
 {
     VECTOR3 unused;
     VECTOR3 offset;
@@ -118,7 +118,7 @@ void Ai_Cybil_MovementUpdate(s_SubCharacter* chara, GsCOORDINATE2* coords)
  * MAP6_S01:
  * MAP7_S03:
  */
-void Ai_Cybil_AnimStateUpdate(s_SubCharacter* chara, GsCOORDINATE2* coords)
+void Cybil_AnimStateUpdate(s_SubCharacter* chara, GsCOORDINATE2* coords)
 {
     s_CollisionSurface coll;
     e_SfxId     sfx;
@@ -562,7 +562,7 @@ void Ai_Cybil_AnimStateUpdate(s_SubCharacter* chara, GsCOORDINATE2* coords)
  * MAP6_S01: 0x800CF794
  * MAP7_S03: 0x800D232C
  */
-void Ai_Cybil_Init(s_SubCharacter* chara)
+void Cybil_Init(s_SubCharacter* chara)
 {
 #ifdef SH_PC_PORT
     Chara_CollisionReset(chara);

@@ -250,7 +250,7 @@ extern u16 sharedData_800E3A0C_0_s00[];  // Angles?
 extern q19_12 sharedData_800E3A18_0_s00; // Player X position?
 extern q19_12 sharedData_800E3A1C_0_s00; // Player Z position?
 
-extern s_AnimInfo LARVAL_STALKER_ANIM_INFOS[]; // Used by `Ai_LarvalStalker_Init`.
+extern s_AnimInfo LARVAL_STALKER_ANIM_INFOS[]; // Used by `LarvalStalker_Init`.
 
 extern s_AnimInfo STALKER_ANIM_INFOS[]; // Used by `Ai_Stalker_Init`.
 

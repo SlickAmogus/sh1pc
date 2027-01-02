@@ -99,6 +99,7 @@ static void Player_CrashHandler(int sig) {
 #include "pc_timing.h"
 #include "pc_config.h"
 #include "pc_grab_guard.h"
+#include "pc_quick_turn_core.h"
 #include "pc_inventory_guard.h"
 #include "main/fileinfo.h" /* g_GameRegion — EUR overlay pointer rebase */
 
@@ -2430,19 +2431,18 @@ void Player_LogicUpdate(s_SubCharacter* player, s_PlayerExtra* extra, GsCOORDINA
                  * rotates at the native rate to completion. */
                 {
                     extern int g_PcQuickTurnRequest;
-                    if (g_PcQuickTurnRequest)
+                    /* Same guard as the native Player_CharaTurn_0 call sites: during a
+                     * walk<->run transition Player_AnimUpdate forces the legs onto the
+                     * Still blend every frame, which overwrites the QuickTurn anim this
+                     * state sets once on stateStep 0. The blend then links to the walk/
+                     * run loop and the state waits forever for a QuickTurn keyframe:
+                     * legs walking in place, upper body frozen, no input. A press that
+                     * lands in the blend is not taken until it is over. */
+                    if (PcQuickTurn_Take(&g_PcQuickTurnRequest, g_Player_IsInWalkToRunTransition))
                     {
                         int _lb = g_SysWork.playerWork.extra.lowerBodyState;
-                        g_PcQuickTurnRequest = 0;
-                        /* Same guard as the native Player_CharaTurn_0 call sites: during a
-                         * walk<->run transition Player_AnimUpdate forces the legs onto the
-                         * Still blend every frame, which overwrites the QuickTurn anim this
-                         * state sets once on stateStep 0. The blend then links to the walk/
-                         * run loop and the state waits forever for a QuickTurn keyframe:
-                         * legs walking in place, upper body frozen, no input. */
-                        if (!g_Player_IsInWalkToRunTransition &&
-                            (_lb <= PlayerLowerBodyState_RunLeft ||
-                             (_lb >= PlayerLowerBodyState_Aim && _lb <= PlayerLowerBodyState_AimRunLeft)))
+                        if (_lb <= PlayerLowerBodyState_RunLeft ||
+                            (_lb >= PlayerLowerBodyState_Aim && _lb <= PlayerLowerBodyState_AimRunLeft))
                         {
                             int _aim = (_lb < PlayerLowerBodyState_Aim) ? 0 : 20;
                             g_SysWork.playerWork.extra.lowerBodyState =

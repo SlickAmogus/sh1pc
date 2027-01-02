@@ -409,25 +409,25 @@ bool Ai_AirScreamer_Init(s_SubCharacter* airScreamer)
 
 #ifdef SH_PC_PORT
     sharedFunc_800D2BF4_0_s01(airScreamer);
-    Ai_AirScreamer_Control_0(airScreamer);
+    AirScreamer_Control_0(airScreamer);
     sharedFunc_800D2390_0_s01(airScreamer);
     sharedFunc_800D2390_0_s01(airScreamer);
     sharedFunc_800D2B00_0_s01(airScreamer);
     sharedFunc_800D2B10_0_s01(airScreamer);
     sharedFunc_800D2B28_0_s01(airScreamer);
     sharedFunc_800D2B4C_0_s01(airScreamer);
-    Ai_AirScreamer_GroundWarp(airScreamer);
+    AirScreamer_GroundWarp(airScreamer);
     sharedFunc_800D2BE4_0_s01(airScreamer);
 #else
     sharedFunc_800D2BF4_0_s01(airScreamer);
-    Ai_AirScreamer_Control_0(airScreamer);
+    AirScreamer_Control_0(airScreamer);
     sharedFunc_800D2390_0_s01(airScreamer);
     sharedFunc_800D2390_0_s01(airScreamer);
     sharedFunc_800D2B00_0_s01(airScreamer);
     sharedFunc_800D2B10_0_s01(airScreamer);
     sharedFunc_800D2B28_0_s01(airScreamer);
     sharedFunc_800D2B4C_0_s01(airScreamer);
-    Ai_AirScreamer_GroundWarp(airScreamer);
+    AirScreamer_GroundWarp(airScreamer);
     sharedFunc_800D2BE4_0_s01(airScreamer);
 #endif
 
@@ -493,7 +493,7 @@ void sharedFunc_800D2B4C_0_s01(s_SubCharacter* airScreamer)
 #endif
 }
 
-void Ai_AirScreamer_GroundWarp(s_SubCharacter* airScreamer)
+void AirScreamer_GroundWarp(s_SubCharacter* airScreamer)
 {
     airScreamer->position.vy = Collision_GroundHeightGet(airScreamer->position.vx, airScreamer->position.vz);
 }
@@ -1137,7 +1137,7 @@ void func_800D3AC0(s_SubCharacter* airScreamer) // 0x800D3AC0
 }
 #endif
 
-void Ai_AirScreamer_Control_0(s_SubCharacter* airScreamer)
+void AirScreamer_Control_0(s_SubCharacter* airScreamer)
 {
     s32  keyframeIdx;
     s32  var0;
@@ -1367,7 +1367,7 @@ void Ai_AirScreamer_Control_1(s_SubCharacter* airScreamer)
         case AirScreamerStateStep_7:
             airScreamer->model.controlState = AirScreamerControl_None;
             airScreamer->model.stateStep    = AirScreamerStateStep_13;
-            Ai_AirScreamer_Control_0(airScreamer);
+            AirScreamer_Control_0(airScreamer);
             break;
     }
 
@@ -13551,7 +13551,7 @@ s_AnimInfo AIR_SCREAMER_ANIM_INFOS[] = {
  * the upstream decomp's .data section. All 52 handlers ARE decomped; only
  * the table wiring them to controlState indices was never extracted. */
 void (*g_Ai_AirScreamer_ControlFuncs[52])(s_SubCharacter* airScreamer) = {
-    Ai_AirScreamer_Control_0,  Ai_AirScreamer_Control_1,  Ai_AirScreamer_Control_2,  Ai_AirScreamer_Control_3,
+    AirScreamer_Control_0,  Ai_AirScreamer_Control_1,  Ai_AirScreamer_Control_2,  Ai_AirScreamer_Control_3,
     Ai_AirScreamer_Control_4,  Ai_AirScreamer_Control_5,  Ai_AirScreamer_Control_6,  Ai_AirScreamer_Control_7,
     Ai_AirScreamer_Control_8,  Ai_AirScreamer_Control_9,  Ai_AirScreamer_Control_10, Ai_AirScreamer_Control_11,
     Ai_AirScreamer_Control_12, Ai_AirScreamer_Control_13, Ai_AirScreamer_Control_14, Ai_AirScreamer_Control_15,

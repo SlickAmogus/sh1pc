@@ -948,6 +948,29 @@ if(BUILD_TESTING)
     target_include_directories(pc_ach_model_test PRIVATE include)
     add_test(NAME pc_ach_model_test COMMAND pc_ach_model_test)
 
+    # Character headers: the names of each character's parts (compiled as the
+    # game compiles map code; nothing of the game is linked).
+    foreach(_names_test larval_stalker_names_test air_screamer_names_test cybil_names_test)
+        add_executable(${_names_test} tests/${_names_test}.c)
+        target_include_directories(${_names_test} PRIVATE
+            $<TARGET_PROPERTY:SilentHillPC,INCLUDE_DIRECTORIES>)
+        # static_assert is a per-source definition of the game's C files, so
+        # the target property does not carry it.
+        target_compile_definitions(${_names_test} PRIVATE
+            $<TARGET_PROPERTY:SilentHillPC,COMPILE_DEFINITIONS>
+            static_assert=_Static_assert)
+        target_compile_options(${_names_test} PRIVATE
+            $<TARGET_PROPERTY:SilentHillPC,COMPILE_OPTIONS>)
+        add_test(NAME ${_names_test} COMMAND ${_names_test})
+    endforeach()
+
+    # Quick Turn request (one-frame press, kept over the walk<->run blend).
+    add_executable(pc_quick_turn_test
+        tests/pc_quick_turn_test.c
+        src/pc_quick_turn_core.c)
+    target_include_directories(pc_quick_turn_test PRIVATE include)
+    add_test(NAME pc_quick_turn_test COMMAND pc_quick_turn_test)
+
     # Bind table logic (rows, usable cells, duplicates, set, toast text).
     add_executable(pc_bind_core_test
         tests/pc_bind_core_test.c

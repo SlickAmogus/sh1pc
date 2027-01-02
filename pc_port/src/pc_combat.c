@@ -10,6 +10,7 @@
 #include "bodyprog/math/math.h"
 #include "bodyprog/collision/ray.h"
 #include "pc_combat.h"
+#include "pc_quick_turn_core.h"
 #include "pc_config.h"
 #include "pc_bind_input.h"
 #include "bodyprog/item_screens.h"
@@ -38,9 +39,10 @@ s32    g_PcBulletHitActive = 0;
 q19_12 g_PcBulletVertMul   = Q12(2.0f); /* vertical reach added each side = 2x collision radius */
 q19_12 g_PcBulletRadMul    = Q12(1.0f); /* horizontal radius added = 1x collision radius */
 
-/* PC-only: one-frame request that a Quick Turn (animated 180) start this frame.
- * Set by Pc_ExtraActionsUpdate on the bind edge; consumed + cleared by
- * Player_LogicUpdate (native state machine or the movement shim). */
+/* PC-only: request that a Quick Turn (animated 180) start, one of the values
+ * in pc_quick_turn_core.h. Set by Pc_ExtraActionsUpdate on the bind edge;
+ * consumed + cleared by Player_LogicUpdate (native state machine or the
+ * movement shim). */
 int g_PcQuickTurnRequest = 0;
 
 /* Optional native quick weapon hotkeys and bidirectional wheel (off by default). */
@@ -876,11 +878,12 @@ void Pc_ExtraActionsUpdate(void)
     }
     if (cycleClicked) Pc_CycleWeapons();
     if (healClicked)  Pc_QuickHeal();
-    /* Quick Turn: (re)assign the one-frame request every safe frame — never latch —
-     * so a press the current player sub-state ignores (e.g. the AFK look-around idle)
+    /* Quick Turn: (re)assign the request every safe frame — never latch — so a
+     * press the current player sub-state ignores (e.g. the AFK look-around idle)
      * can't queue a delayed 180 on the next movement input. Consumed + cleared in
-     * Player_LogicUpdate (native state entry or shim latch). */
-    g_PcQuickTurnRequest = qtClicked ? 1 : 0;
+     * Player_LogicUpdate (native state entry or shim latch). The one press kept
+     * is the one the native machine holds for the walk<->run blend. */
+    g_PcQuickTurnRequest = PcQuickTurn_Input(g_PcQuickTurnRequest, qtClicked);
 }
 
 /* Per-frame HELD read for Rear Look: sets g_PcRearLookActive while the bind is

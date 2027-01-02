@@ -16,14 +16,14 @@ void LarvalStalker_Update(s_SubCharacter* larvalStalker, s_AnmHeader* anmHdr, Gs
     // Initialize.
     if (larvalStalker->model.controlState == LarvalStalkerControl_None)
     {
-        Ai_LarvalStalker_Init(larvalStalker);
+        LarvalStalker_Init(larvalStalker);
     }
 
     sharedFunc_800D17BC_1_s00(larvalStalker);
-    Ai_LarvalStalker_ControlUpdate(larvalStalker);
+    LarvalStalker_ControlUpdate(larvalStalker);
     sharedFunc_800D140C_1_s00(larvalStalker, coords);
     sharedFunc_800D1524_1_s00(larvalStalker, anmHdr, coords);
-    sharedFunc_800D1DBC_1_s00(larvalStalker);
+    LarvalStalker_CollisionUpdate(larvalStalker);
 
 #ifdef SH_PC_PORT
     /* "They fall down twice and then never disappear." The vanish is a chain of
@@ -146,7 +146,7 @@ void LarvalStalker_Update(s_SubCharacter* larvalStalker, s_AnmHeader* anmHdr, Gs
     larvalStalkerProps.angle_100 = FP_FROM(temp * Math_Sin(larvalStalker->rotation.vy), Q12_SHIFT);                            \
     larvalStalkerProps.angle_102 = FP_FROM(temp * Math_Cos(larvalStalker->rotation.vy), Q12_SHIFT);
 
-void Ai_LarvalStalker_ControlUpdate(s_SubCharacter* larvalStalker)
+void LarvalStalker_ControlUpdate(s_SubCharacter* larvalStalker)
 {
     s32     temp;
     VECTOR3 pos;
@@ -906,7 +906,7 @@ void sharedFunc_800D1524_1_s00(s_SubCharacter* larvalStalker, s_AnmHeader* anmHd
     #undef activeAnimInfo
 }
 
-void Ai_LarvalStalker_Init(s_SubCharacter* larvalStalker)
+void LarvalStalker_Init(s_SubCharacter* larvalStalker)
 {
     s32 i;
 
@@ -1218,7 +1218,7 @@ extern s_Keyframe sharedData_800DB01C_1_s00;
 extern s_Keyframe sharedData_800DB030_1_s00;
 #endif
 
-void sharedFunc_800D1DBC_1_s00(s_SubCharacter* larvalStalker)
+void LarvalStalker_CollisionUpdate(s_SubCharacter* larvalStalker)
 {
     s32 keyframeIdx0;
     s32 keyframeIdx1;
