@@ -1326,7 +1326,7 @@ u8 sharedData_800D5CF4_3_s00[256] = {0};
 u8 sharedData_800D5CF8_1_s05[256] = {0};
 u8 sharedData_800D5D08_1_s05[256] = {0};
 u8 sharedData_800D6BB8_3_s04[256] = {0};
-u8 sharedData_800D8568_1_s05[256] = {0};
+u8 g_FireState[256] = {0};
 u8 sharedData_800D8610_1_s05[256] = {0};
 u8 sharedData_800D8614_1_s05[256] = {0};
 u8 sharedData_800D8616_1_s05[256] = {0};
@@ -1408,7 +1408,7 @@ s32 sharedData_800DE28C_5_s00 = 0; /* q19_12 scratch (hanged_scratcher.h); was u
 /* sharedData_800DEDA0_0_s00 now provided with real data by stalker_rodata.inc */
 /* sharedData_800DEE04_0_s00 now provided with real data by stalker_rodata.inc */
 /* sharedData_800DEE40_0_s00 now provided with real data by stalker_rodata.inc */
-u8 sharedData_800DEE50_1_s01[256] = {0};
+u8 g_SmokeState[256] = {0};
 /* sharedData_800DEE68_0_s00 now provided with real data by stalker_rodata.inc */
 /* sharedData_800DEF1C_0_s00 now provided with real data by stalker_rodata.inc */
 u8 sharedData_800DF1F4_0_s00[256] = {0};

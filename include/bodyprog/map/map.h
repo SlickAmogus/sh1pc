@@ -440,28 +440,28 @@ typedef struct _MapOverlayHdr
                 // 2 bytes of padding.
     /* 0x5C  */ s_MapOverlayHdr_5C* field_5C;
 
-    /* 0x60  */ void                   (*func_60)(s32 idx, bool arg1);
-    /* 0x64  */ s32                    (*func_64)(POLY_FT4** poly, s32);
-    /* 0x68  */ s32                    (*func_68)(POLY_FT4** poly, s32);
-    /* 0x6C  */ void                   (*func_6C)();
-    /* 0x70  */ s32                    (*func_70)(POLY_FT4** poly, s32);
-    /* 0x74  */ void                   (*func_74)();
-    /* 0x78  */ s32                    (*func_78)(POLY_FT4** poly, s32);
+    /* 0x60  */ void                   (*particleSlotInit)(s32 idx, bool arg1);
+    /* 0x64  */ s32                    (*particleDraw810)(POLY_FT4** poly, s32);
+    /* 0x68  */ s32                    (*particleDraw911)(POLY_FT4** poly, s32);
+    /* 0x6C  */ void                   (*particleDroolSpawn)();
+    /* 0x70  */ s32                    (*particleDraw7)(POLY_FT4** poly, s32);
+    /* 0x74  */ void                   (*particleDroolPairSpawn)();
+    /* 0x78  */ s32                    (*particleDraw5)(POLY_FT4** poly, s32);
     /* 0x7C  */ s_MapOverlayHdr_7C* field_7C; // Only map1_s01, map6_s04.
-    /* 0x80  */ void                   (*func_80)();
-    /* 0x84  */ s32                    (*func_84)(POLY_FT4** poly, s32);
+    /* 0x80  */ void                   (*particleUpdate13)();
+    /* 0x84  */ s32                    (*particleDraw14)(POLY_FT4** poly, s32);
     /* 0x88  */ s32*                   func_88;                          // Only map0_s01, map7_s01.
-    /* 0x8C  */ s32                    (*func_8C)(POLY_FT4** poly, s32); // Only map0_s01, map7_s01.
-    /* 0x90  */ s32                    (*func_90)(POLY_FT4** poly, s32); // Only map5_s00.
+    /* 0x8C  */ s32                    (*particleDraw23to26)(POLY_FT4** poly, s32); // Only map0_s01, map7_s01.
+    /* 0x90  */ s32                    (*particleDraw32)(POLY_FT4** poly, s32); // Only map5_s00.
     /* 0x94  */ s_MapOverlayHdr_94* field_94;                         // Only map1_s02, map1_s03.
-    /* 0x98  */ s32                    (*func_98)(POLY_FT4** poly, s32); // Only map1_s02, map1_s03.
-    /* 0x9C  */ void                   (*func_9C)();                     // Only map1_s02, map1_s03.
+    /* 0x98  */ s32                    (*particleDraw27)(POLY_FT4** poly, s32); // Only map1_s02, map1_s03.
+    /* 0x9C  */ void                   (*waterEffectDraw)();                    // Only map1_s02, map1_s03.
     /* 0xA0  */ void*                  ptr_A0;                           // M1S03 only, pointer to `s_800E3A40` array.
-    /* 0xA4  */ s32                    (*func_A4)(POLY_FT4** poly, s32); // Only map1_s03.
-    /* 0xA8  */ void                   (*func_A8)();                     // Only map6_s02.
-    /* 0xAC  */ s32                    (*func_AC)(POLY_FT4** poly, s32); // Only map4_s03, map4_s05.
-    /* 0xB0  */ s32                    (*func_B0)(POLY_FT4** poly, s32); // Only map4_s03, map4_s05.
-    /* 0xB4  */ s32                    (*func_B4)(POLY_FT4** poly, s32); // Only map1_s03, map4_s05, map6_s01, map6_s02, map5_s01.
+    /* 0xA4  */ s32                    (*particleDraw28)(POLY_FT4** poly, s32); // Only map1_s03.
+    /* 0xA8  */ void                   (*lighthouseEffectDraw)();               // Only map6_s02.
+    /* 0xAC  */ s32                    (*particleDraw33)(POLY_FT4** poly, s32); // Only map4_s03, map4_s05.
+    /* 0xB0  */ s32                    (*particleDraw34)(POLY_FT4** poly, s32); // Only map4_s03, map4_s05.
+    /* 0xB4  */ s32                    (*particleDraw35)(POLY_FT4** poly, s32); // Only map1_s03, map4_s05, map6_s01, map6_s02, map5_s01.
     /* 0xB8  */ void                   (*func_B8)(s_SubCharacter* chara, s_PlayerExtra* extra, GsCOORDINATE2* coords);
     /* 0xBC  */ void                   (*func_BC)(s_SubCharacter* chara, s_PlayerExtra* extra, GsCOORDINATE2* coords);
     /* 0xC0  */ void                   (*func_C0)();

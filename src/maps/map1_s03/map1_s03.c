@@ -578,7 +578,7 @@ void func_800DAF18(void) // 0x800DAF18
             break;
 
         case 8:
-            sharedFunc_800CBC98_1_s02();
+            Water_EffectStart();
             func_800CE0CC(0);
             func_800CE0CC(1);
 
@@ -710,7 +710,7 @@ void func_800DAF18(void) // 0x800DAF18
                              Q12(0.0f), Q12(0.0f), Q12(0.0f), Q12(0.0f),
                              true);
 
-            sharedFunc_800CBD58_1_s02();
+            Water_EffectStop();
 
             if (Savegame_EventFlagGet(EventFlag_M1S02_UsedRubberBall))
             {

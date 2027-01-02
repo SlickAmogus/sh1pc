@@ -49,8 +49,8 @@ void func_800D49AC(void) // 0x800D49AC
     {
         if (g_SysWork.sysStateSteps[0] >= 3)
         {
-            sharedData_800D8568_1_s05.field_1  = 0;
-            sharedData_800D8568_1_s05.field_10 = 0;
+            g_FireState.field_1  = 0;
+            g_FireState.field_10 = 0;
 
             for (i = 0; i < ARRAY_SIZE(sharedData_800DFB7C_0_s00); i++)
             {
@@ -89,7 +89,7 @@ void func_800D49AC(void) // 0x800D49AC
             break;
 
         case 2:
-            sharedData_800D8568_1_s05.field_1 = 3;
+            g_FireState.field_1 = 3;
             SysWork_StateStepIncrement(0);
 
         case 3:
@@ -198,8 +198,8 @@ void func_800D4D1C(void) // 0x800D4D1C
             break;
 
         case 2:
-            sharedData_800D8568_1_s05.field_1 = 1;
-            sharedData_800D8568_1_s05.field_2 = 3;
+            g_FireState.field_1 = 1;
+            g_FireState.field_2 = 3;
             SysWork_StateStepIncrement(0);
 
         case 3:
@@ -242,31 +242,31 @@ void Map_WorldObjectsInit(void) // 0x800D525C
     D_800D86F8[1] = 0;
     D_800D86FC[0] = 0x40;
     D_800D86FC[1] = 0x40;
-    sharedData_800D8568_1_s05.flags_0 = (1 << 3) | (1 << 0);
-    sharedData_800D8568_1_s05.field_C = 0x12C;
-    sharedData_800D8568_1_s05.field_12 = -0x2CCCu;
-    sharedData_800D8568_1_s05.field_14 = -0x800;
-    sharedData_800D8568_1_s05.field_1C = 0xA00;
-    sharedData_800D8568_1_s05.field_E = -0x1000;
-    sharedData_800D8568_1_s05.field_4 = 0x80;
-    sharedData_800D8568_1_s05.field_5 = 0xC4;
-    sharedData_800D8568_1_s05.field_6 = 0x3C;
-    sharedData_800D8568_1_s05.field_8 = 0x200;
-    sharedData_800D8568_1_s05.field_A = 0x400;
-    sharedData_800D8568_1_s05.field_1 = 2;
-    sharedData_800D8568_1_s05.field_2 = 8;
-    sharedData_800D8568_1_s05.field_3 = 0x40;
-    sharedData_800D8568_1_s05.field_20 = Q12(19.7f);
-    sharedData_800D8568_1_s05.field_24 = Q12(-19.1f);
+    g_FireState.flags_0 = (1 << 3) | (1 << 0);
+    g_FireState.field_C = 0x12C;
+    g_FireState.field_12 = -0x2CCCu;
+    g_FireState.field_14 = -0x800;
+    g_FireState.field_1C = 0xA00;
+    g_FireState.field_E = -0x1000;
+    g_FireState.field_4 = 0x80;
+    g_FireState.field_5 = 0xC4;
+    g_FireState.field_6 = 0x3C;
+    g_FireState.field_8 = 0x200;
+    g_FireState.field_A = 0x400;
+    g_FireState.field_1 = 2;
+    g_FireState.field_2 = 8;
+    g_FireState.field_3 = 0x40;
+    g_FireState.field_20 = Q12(19.7f);
+    g_FireState.field_24 = Q12(-19.1f);
     D_800D86FE = 48;
 
     if (Savegame_EventFlagGet(EventFlag_130))
     {
         g_SysWork.lightIntensity = Q12(1.3843f);
-        sharedData_800D8568_1_s05.field_1 = 0;
+        g_FireState.field_1 = 0;
     }
 
-    sharedFunc_800CAAD0_1_s05();
+    Fire_Update();
     WorldObject_Init(&g_WorldObject0, "SPHERE_H", 19.7f, 1.58f, -19.1f, 0.0f, 0.0f, 0.0f);
 
     WorldObject_Init(&g_WorldObject1, "WHEEL_HI", 19.7f, -0.06f, -19.1f, 0.0f, 0.0f, 0.0f);

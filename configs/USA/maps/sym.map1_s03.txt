@@ -21,11 +21,11 @@ sharedData_800CAB70_0_s00       = 0x800CAC18; // type:VECTOR
 //-----------------------------------------------------------------
 //--- PA: 0x002768   VA: 0x800CBCE0   subsegment: c, particle_water
 //-----------------------------------------------------------------
-sharedFunc_800CBA4C_1_s02       = 0x800CBCE0; // type:func
-sharedFunc_800CBC98_1_s02       = 0x800CBF2C; // type:func
-sharedFunc_800CBD58_1_s02       = 0x800CBFEC; // type:func
-sharedFunc_800CBDA8_1_s02       = 0x800CC03C; // type:func
-sharedFunc_800CCE60_1_s02       = 0x800CD0F4; // type:func
+Water_ParticleInit       = 0x800CBCE0; // type:func
+Water_EffectStart       = 0x800CBF2C; // type:func
+Water_EffectStop       = 0x800CBFEC; // type:func
+Water_ParticleDraw       = 0x800CC03C; // type:func
+Water_SurfaceDraw       = 0x800CD0F4; // type:func
 
 //-----------------------------------------------------------------
 //--- PA: 0x00505C   VA: 0x800CE5D4   subsegment: c, unk_draw_m1s03

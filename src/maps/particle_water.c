@@ -16,7 +16,7 @@
 // Called by cutscene event code and M1S02 `Map_WorldObjectsUpdate`, likely draws the water used in the school key puzzle.
 // TODO: Make this separate split in each map instead of `#include`.
 
-void sharedFunc_800CBA4C_1_s02(s32 idx, s32 arg1, s32 arg2)
+void Water_ParticleInit(s32 idx, s32 arg1, s32 arg2)
 {
     s32 temp_a1;
     s32 var_s2;
@@ -25,7 +25,7 @@ void sharedFunc_800CBA4C_1_s02(s32 idx, s32 arg1, s32 arg2)
     var_s2 = arg2;
 
 #ifdef SH_PC_PORT
-    /* Same crash class as the sharedFunc_800CBDA8_1_s02 entry guard: x86
+    /* Same crash class as the Water_ParticleDraw entry guard: x86
      * idiv faults on the zero divisors MIPS tolerates. With no emitter
      * segments there is nothing to spawn — free the particle slot. */
     if (sharedData_800E30C8_1_s02.field_78 == 0)
@@ -82,7 +82,7 @@ void sharedFunc_800CBA4C_1_s02(s32 idx, s32 arg1, s32 arg2)
     sharedData_800DFB7C_0_s00[idx].field_C.s_1.field_0 = (temp_a1 ? (temp_a1 + 1) : 0) + (var_s2 * temp);
 }
 
-void sharedFunc_800CBC98_1_s02(void)
+void Water_EffectStart(void)
 {
     s32 idx;
     s32 i;
@@ -95,7 +95,7 @@ void sharedFunc_800CBC98_1_s02(void)
             break;
         }
 
-        sharedFunc_800CBA4C_1_s02(idx, 2, 0);
+        Water_ParticleInit(idx, 2, 0);
     }
 
     for (i = 0; i < sharedData_800E30C8_1_s02.field_78; i++)
@@ -106,7 +106,7 @@ void sharedFunc_800CBC98_1_s02(void)
     D_800C4414 |= 1 << 3;
 }
 
-void sharedFunc_800CBD58_1_s02(void)
+void Water_EffectStop(void)
 {
     s32 i;
 
@@ -121,7 +121,7 @@ void sharedFunc_800CBD58_1_s02(void)
     D_800C4414 &= ~(1 << 3);
 }
 
-bool sharedFunc_800CBDA8_1_s02(POLY_FT4** poly, s32 idx)
+bool Water_ParticleDraw(POLY_FT4** poly, s32 idx)
 {
     #define CLAMP_MAX(x, max) \
         (((x) >= (max)) ? (max) : (x))
@@ -194,7 +194,7 @@ bool sharedFunc_800CBDA8_1_s02(POLY_FT4** poly, s32 idx)
         }
         else if ((sharedData_800DFB7C_0_s00[idx].field_10.s_3.field_0 + temp_s4) >= (sharedData_800E30C8_1_s02.field_28[idx0] + sharedData_800E30C8_1_s02.field_64[idx0]))
         {
-            sharedFunc_800CBA4C_1_s02(idx, 3, idx0 + 1);
+            Water_ParticleInit(idx, 3, idx0 + 1);
             return false;
         }
         else if (sharedData_800DFB7C_0_s00[idx].field_10.s_3.field_0 < sharedData_800E30C8_1_s02.field_28[idx0])
@@ -358,7 +358,7 @@ bool sharedFunc_800CBDA8_1_s02(POLY_FT4** poly, s32 idx)
 
         if (sharedData_800DFB7C_0_s00[idx].field_10.s_3.field_0 + temp_s4 >= (sharedData_800E30C8_1_s02.field_28[idx0] + sharedData_800E30C8_1_s02.field_64[idx0]))
         {
-            sharedFunc_800CBA4C_1_s02(idx, 3, idx0 + 1);
+            Water_ParticleInit(idx, 3, idx0 + 1);
             return false;
         }
 
@@ -465,7 +465,7 @@ bool sharedFunc_800CBDA8_1_s02(POLY_FT4** poly, s32 idx)
     return true;
 }
 
-void sharedFunc_800CCE60_1_s02(void)
+void Water_SurfaceDraw(void)
 {
     typedef struct
     {
@@ -514,7 +514,7 @@ void sharedFunc_800CCE60_1_s02(void)
     for (i = 0; i < sharedData_800E30C8_1_s02.field_78; i++)
     {
 #ifdef SH_PC_PORT
-        /* Same crash class as the sharedFunc_800CBDA8_1_s02 entry guard:
+        /* Same crash class as the Water_ParticleDraw entry guard:
          * field_44[i] == 0 faults the x86 idiv in the UV loop below and
          * stalls the j-loop advance (var_s4 never reaches field_28[i]),
          * which then overruns the 16-entry scratch arrays. */

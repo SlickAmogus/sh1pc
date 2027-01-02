@@ -439,7 +439,7 @@ typedef struct
     s32    field_4;
 } s_sharedData_800ED2D4_2_s02;
 
-extern s_MapHeader_field_5C sharedData_800D8568_1_s05;
+extern s_MapHeader_field_5C g_FireState;
 
 extern s_800E330C sharedData_800E330C_0_s00[20];
 
@@ -447,7 +447,7 @@ extern s_800E34FC sharedData_800E34FC_0_s00[60];
 
 extern const char* MAP_MESSAGES[]; // 0x800DF6B8
 
-extern s_MapOverlayHdr_7C sharedData_800DEE50_1_s01;
+extern s_MapOverlayHdr_7C g_SmokeState;
 
 extern u8 sharedData_800EEAC4_2_s00[][4][4];
 
@@ -559,7 +559,7 @@ void sharedFunc_800DB60C_7_s01(void);
 
 bool sharedFunc_800CE688_1_s03(POLY_FT4** poly, s32 idx);
 
-bool sharedFunc_800CD1F8_0_s01(POLY_FT4** poly, s32 idx);
+bool Glass_Draw(POLY_FT4** poly, s32 idx);
 
 void Map_RoomBgmInit(bool arg0);
 
@@ -567,19 +567,19 @@ void Map_RoomBgmInit_CondTrue(void);
 
 void Map_RoomBgmInit_CondFalse(void);
 
-void sharedFunc_800CAAD0_1_s05(void);
+void Fire_Update(void);
 
-void sharedFunc_800CABF8_1_s05(s32 idx, bool arg1);
+void Fire_InitSlot(s32 idx, bool arg1);
 
-bool sharedFunc_800CB040_1_s05(POLY_FT4** poly, s32 idx);
+bool Fire_Draw0(POLY_FT4** poly, s32 idx);
 
-bool sharedFunc_800CB884_1_s05(POLY_FT4** poly, s32 idx);
+bool Fire_Draw1(POLY_FT4** poly, s32 idx);
 
-void sharedFunc_800CBE7C_1_s05(q23_8 posX, q23_8 posY, q23_8 posZ, s32 arg3, s32 arg4);
+void Particle_DroolSpawn(q23_8 posX, q23_8 posY, q23_8 posZ, s32 arg3, s32 arg4);
 
-void sharedFunc_800CCDD4_1_s05(POLY_FT4** poly, s32 idx);
+void Drool_Update(POLY_FT4** poly, s32 idx);
 
-void sharedFunc_800CCE2C_1_s05(s32 arg0, s32 arg1,
+void Particle_DroolPairSpawn(s32 arg0, s32 arg1,
                                q19_12 posX0, q19_12 posY0, q19_12 posZ0,
                                q19_12 posX1, q19_12 posY1, q19_12 posZ1);
 
@@ -812,23 +812,23 @@ void Chara_CollisionReset(s_SubCharacter* chara);
 
 void SysWork_StateStepIncrementAfterTime(q19_12* timer, q19_12 inc, q19_12 timeMin, q19_12 timeMax, bool setTimerToMax, bool incStateStep);
 
-void sharedFunc_800CB7F4_1_s01(void);
+void Smoke_BurstSpawn(void);
 
-void sharedFunc_800CB8A0_1_s01(s32 idx);
+void Smoke_ParticleSeed(s32 idx);
 
-bool sharedFunc_800CBA38_1_s01(s32 idx);
+bool Smoke_ParticleUpdate(s32 idx);
 
-bool sharedFunc_800CBB30_1_s01(POLY_FT4** poly, s32 idx);
+bool Smoke_ParticleDraw(POLY_FT4** poly, s32 idx);
 
-bool sharedFunc_800CBDA8_1_s02(POLY_FT4** poly, s32 idx);
+bool Water_ParticleDraw(POLY_FT4** poly, s32 idx);
 
-void sharedFunc_800CCE60_1_s02(void);
+void Water_SurfaceDraw(void);
 
-bool sharedFunc_800CBF74_1_s05(POLY_FT4** poly, s32 idx);
+bool Drool_Draw0(POLY_FT4** poly, s32 idx);
 
-bool sharedFunc_800CC618_1_s05(POLY_FT4** poly, s32 idx);
+bool Drool_Draw1(POLY_FT4** poly, s32 idx);
 
-bool sharedFunc_800CCF30_1_s05(POLY_FT4** poly, s32 idx);
+bool Drool_Draw2(POLY_FT4** poly, s32 idx);
 
 /** Unsure which character this takes, stalker doesn't fit? */
 void sharedFunc_800D88AC_0_s00(s_SubCharacter* stalker);
@@ -1018,7 +1018,7 @@ bool sharedFunc_800D9188_0_s00(s32 animStatus, s_SubCharacter* chara, s32 keyfra
 /** Character SFX func? */
 bool sharedFunc_800D908C_0_s00(s32 animStatus, s_SubCharacter* chara, s32 keyframeIdx0, s32 keyframeIdx1, s32 sfxId, s32 pitch);
 
-void sharedFunc_800CCB8C_0_s01(VECTOR* arg0, VECTOR* arg1, s16 arg2, s32 arg3, s16 arg4, s16 arg5, s32 arg6, s32 arg7);
+void Glass_Spawn(VECTOR* arg0, VECTOR* arg1, s16 arg2, s32 arg3, s16 arg4, s16 arg5, s32 arg6, s32 arg7);
 
 s32 sharedFunc_800D569C_0_s01(s_SubCharacter* airScreamer, q19_12 posY, q19_12 dist);
 
@@ -1059,11 +1059,11 @@ void sharedFunc_800D7B14_0_s01(s_SubCharacter*, GsCOORDINATE2*);
 
 void sharedFunc_800CE5D4_1_s03(VECTOR3* arg0, u16 arg1, u16 arg2, u32 arg3);
 
-void sharedFunc_800CBA4C_1_s02(s32 idx, s32 arg1, s32 arg2);
+void Water_ParticleInit(s32 idx, s32 arg1, s32 arg2);
 
-void sharedFunc_800CBC98_1_s02(void);
+void Water_EffectStart(void);
 
-void sharedFunc_800CBD58_1_s02(void);
+void Water_EffectStop(void);
 
 void sharedFunc_800DE1F8_2_s00(s_SubCharacter* airScreamer);
 

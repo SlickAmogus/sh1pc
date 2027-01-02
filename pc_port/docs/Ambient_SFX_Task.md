@@ -97,7 +97,7 @@ wet/rainy areas. Ongoing complaints from multiple users.
    (D_800DAAF8..D_800DAB5C, items rendered at world origin), map5_s03
    `g_ParticlesAddedCount` scalar-vs-s32[2] OOB write.
 8. Still open (small, documented): map3_s05 vine-fire loop plays at constant
-   volume (D_800DD190 is `sharedData_800D8568_1_s05+0x10` on PSX — another
+   volume (D_800DD190 is `g_FireState+0x10` on PSX — another
    severed alias, engine-written); worth folding into any future alias sweep of
    Bgm_Update users (map7_s00..s03 limit tables are candidates to check).
 

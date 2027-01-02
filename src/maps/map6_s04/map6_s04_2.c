@@ -4220,9 +4220,9 @@ void func_800E7944(u32 arg0) // 0x800E7944
         gte_rt();
         gte_stlvnl(&ptr->field_28);
 
-        sharedData_800DEE50_1_s01.field_14 = ptr->field_28.vx * 16;
-        sharedData_800DEE50_1_s01.field_18 = ptr->field_28.vz * 16;
-        temp_a3                            = (sharedData_800DEE50_1_s01.field_8 - (ptr->field_28.vy * 16)) >> 1;
+        g_SmokeState.field_14 = ptr->field_28.vx * 16;
+        g_SmokeState.field_18 = ptr->field_28.vz * 16;
+        temp_a3                            = (g_SmokeState.field_8 - (ptr->field_28.vy * 16)) >> 1;
 
         for (i = 0; i < 0x12C; i++)
         {
@@ -4232,31 +4232,31 @@ void func_800E7944(u32 arg0) // 0x800E7944
             }
         }
 
-        sharedData_800DEE50_1_s01.field_8 = (u16)ptr->field_28.vy * 16;
-        sharedData_800DEE50_1_s01.field_6 = sharedData_800DEE50_1_s01.field_8 - Q12(0.2f);
+        g_SmokeState.field_8 = (u16)ptr->field_28.vy * 16;
+        g_SmokeState.field_6 = g_SmokeState.field_8 - Q12(0.2f);
     }
 
     // TODO: De-hexing.
     if (arg0 == 0)
     {
-        sharedData_800DEE50_1_s01.field_0  = 1;
-        sharedData_800DEE50_1_s01.field_2  = 0;
-        sharedData_800DEE50_1_s01.field_4  = 0x1C;
-        sharedData_800DEE50_1_s01.field_A  = 0x266;
-        sharedData_800DEE50_1_s01.field_1  = 0x1C;
-        sharedData_800DEE50_1_s01.field_C  = -0x199;
-        sharedData_800DEE50_1_s01.field_E  = 0x51;
-        sharedData_800DEE50_1_s01.field_1C = 0x8000;
-        sharedData_800DEE50_1_s01.field_12 = -0x80;
+        g_SmokeState.field_0  = 1;
+        g_SmokeState.field_2  = 0;
+        g_SmokeState.field_4  = 0x1C;
+        g_SmokeState.field_A  = 0x266;
+        g_SmokeState.field_1  = 0x1C;
+        g_SmokeState.field_C  = -0x199;
+        g_SmokeState.field_E  = 0x51;
+        g_SmokeState.field_1C = 0x8000;
+        g_SmokeState.field_12 = -0x80;
 
-        sharedFunc_800CB7F4_1_s01();
+        Smoke_BurstSpawn();
         D_800EBB7C = 0;
     }
     else if (arg0 == 1)
     {
-        sharedData_800DEE50_1_s01.field_A  = 0x11E;
-        sharedData_800DEE50_1_s01.field_1  = 0x10;
-        sharedData_800DEE50_1_s01.field_12 = 0;
+        g_SmokeState.field_A  = 0x11E;
+        g_SmokeState.field_1  = 0x10;
+        g_SmokeState.field_12 = 0;
         D_800EBB7C                         = arg0;
     }
     else if (arg0 == 3)

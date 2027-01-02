@@ -1860,7 +1860,7 @@ void sharedFunc_800D4070_1_s05(s_SubCharacter* splitHead)
                     }
                 }
 
-                sharedFunc_800CBE7C_1_s05(sp30[0].vx, sp30[0].vy, sp30[0].vz, moveSpeedDiv2, Q12_FRACT(headingAngle));
+                Particle_DroolSpawn(sp30[0].vx, sp30[0].vy, sp30[0].vz, moveSpeedDiv2, Q12_FRACT(headingAngle));
             }
         }
     }
@@ -1889,7 +1889,7 @@ void sharedFunc_800D4070_1_s05(s_SubCharacter* splitHead)
                     sp30[j].vz = Q12_TO_Q8(unkPos.vz);
                 }
 
-                sharedFunc_800CCE2C_1_s05(sharedData_800D5BE0_1_s05[i][2], splitHeadProps.field_EA,
+                Particle_DroolPairSpawn(sharedData_800D5BE0_1_s05[i][2], splitHeadProps.field_EA,
                                           sp30[0].vx, sp30[0].vy, sp30[0].vz, sp30[1].vx, sp30[1].vy, sp30[1].vz);
             }
             break;

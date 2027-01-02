@@ -11,7 +11,7 @@
 // Splithead enemy code seems to call into this, maybe related to drawing it?
 // TODO: Make this separate split in each map instead of `#include`.
 
-void sharedFunc_800CBE7C_1_s05(s32 arg0, s32 arg1, s32 arg2, s32 arg3, s32 arg4)
+void Particle_DroolSpawn(s32 arg0, s32 arg1, s32 arg2, s32 arg3, s32 arg4)
 {
     s32 i;
 
@@ -30,7 +30,7 @@ void sharedFunc_800CBE7C_1_s05(s32 arg0, s32 arg1, s32 arg2, s32 arg3, s32 arg4)
     }
 }
 
-bool sharedFunc_800CBF74_1_s05(POLY_FT4** poly, s32 idx)
+bool Drool_Draw0(POLY_FT4** poly, s32 idx)
 {
     typedef struct
     {
@@ -128,7 +128,7 @@ bool sharedFunc_800CBF74_1_s05(POLY_FT4** poly, s32 idx)
     return true;
 }
 
-bool sharedFunc_800CC618_1_s05(POLY_FT4** poly, s32 idx)
+bool Drool_Draw1(POLY_FT4** poly, s32 idx)
 {
     typedef struct
     {
@@ -356,19 +356,19 @@ bool sharedFunc_800CC618_1_s05(POLY_FT4** poly, s32 idx)
     return true;
 }
 
-void sharedFunc_800CCDD4_1_s05(POLY_FT4** poly, s32 idx)
+void Drool_Update(POLY_FT4** poly, s32 idx)
 {
     if (sharedData_800DFB7C_0_s00[idx].field_B == 0)
     {
-        sharedFunc_800CBF74_1_s05(poly, idx);
+        Drool_Draw0(poly, idx);
     }
     else
     {
-        sharedFunc_800CC618_1_s05(poly, idx);
+        Drool_Draw1(poly, idx);
     }
 }
 
-void sharedFunc_800CCE2C_1_s05(s32 arg0, s32 arg1,
+void Particle_DroolPairSpawn(s32 arg0, s32 arg1,
                                q19_12 posX0, q19_12 posY0, q19_12 posZ0,
                                q19_12 posX1, q19_12 posY1, q19_12 posZ1)
 {
@@ -400,7 +400,7 @@ void sharedFunc_800CCE2C_1_s05(s32 arg0, s32 arg1,
     sharedData_800DFB7C_0_s00[idx1].field_4.vz_4 = posZ1;
 }
 
-bool sharedFunc_800CCF30_1_s05(POLY_FT4** poly, s32 idx)
+bool Drool_Draw2(POLY_FT4** poly, s32 idx)
 {
     typedef struct
     {
