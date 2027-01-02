@@ -2456,6 +2456,7 @@ void Player_LogicUpdate(s_SubCharacter* player, s_PlayerExtra* extra, GsCOORDINA
                 /* Not the rock drill: it reads up and down as the height of the
                  * attack, not as directions. */
                 if (g_PcConfig.control2d && g_SysWork.playerCombat.isAiming &&
+                    !g_PcFpsCam &&
                     !g_Player_IsInWalkToRunTransition &&
                     !(g_SysWork.sysFlags & SysFlag_DemoActive) &&
                     !(g_SysWork.playerCombat.weaponAttack < WEAPON_ATTACK(EquippedWeaponId_Handgun, AttackInputType_Tap) &&
